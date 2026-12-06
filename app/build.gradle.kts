@@ -7,12 +7,26 @@ plugins {
 // Release signing. The key lives outside the repo: by default in
 // ~/Android/keys/zplprint-release.properties (storeFile, storePassword,
 // keyAlias, keyPassword), or wherever -Pzplprint.signing=<file> points.
-// Without it, release builds are unsigned.
+// On GitHub (.github/workflows/release.yml) it comes from the environment
+// instead: ZPLPRINT_STORE_FILE, ZPLPRINT_STORE_PASSWORD, ZPLPRINT_KEY_ALIAS
+// and ZPLPRINT_KEY_PASSWORD. Without either, release builds are unsigned.
 val signingFile = file(
     providers.gradleProperty("zplprint.signing").orNull
         ?: "${System.getProperty("user.home")}/Android/keys/zplprint-release.properties",
 )
-val signing = Properties().apply { if (signingFile.isFile) signingFile.inputStream().use { load(it) } }
+val signing = Properties().apply {
+    val env = mapOf(
+        "storeFile" to "ZPLPRINT_STORE_FILE",
+        "storePassword" to "ZPLPRINT_STORE_PASSWORD",
+        "keyAlias" to "ZPLPRINT_KEY_ALIAS",
+        "keyPassword" to "ZPLPRINT_KEY_PASSWORD",
+    ).mapValues { providers.environmentVariable(it.value).orNull }
+    if (env.values.all { !it.isNullOrEmpty() }) {
+        env.forEach { (k, v) -> setProperty(k, v) }
+    } else if (signingFile.isFile) {
+        signingFile.inputStream().use { load(it) }
+    }
+}
 
 android {
     namespace = "io.github.mooseontehloose.zplprint"

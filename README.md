@@ -62,7 +62,25 @@ You need a JDK (17 or later) and the Android SDK (platform 36).
 Release builds (`./gradlew assembleRelease`) are signed with the key
 described in `~/Android/keys/zplprint-release.properties` (or the file given
 with `-Pzplprint.signing=<file>`), which holds `storeFile`, `storePassword`,
-`keyAlias` and `keyPassword`. Without it they're built unsigned.
+`keyAlias` and `keyPassword`, or in the environment variables
+`ZPLPRINT_STORE_FILE`, `ZPLPRINT_STORE_PASSWORD`, `ZPLPRINT_KEY_ALIAS` and
+`ZPLPRINT_KEY_PASSWORD`. Without either they're built unsigned.
+
+On GitHub, every push and pull request is built and tested
+(`.github/workflows/ci.yml`), including the on-device tests on an emulator.
+
+Releases are built by GitHub too (`.github/workflows/release.yml`). Set
+`versionName` and `versionCode`, commit and push, then push a tag with the
+release notes as its message:
+
+    git tag -a v0.1.0-beta.3 --cleanup=verbatim -F notes.md
+    git push origin v0.1.0-beta.3
+
+The workflow checks that the tag matches `versionName`, runs the tests,
+signs the APK with the key kept in the repository's `release` environment
+secrets (which only `v*` tags can use), checks that it's signed with the
+release certificate, and publishes it. Tags with a `-` (such as
+`-beta.3`) are published as pre-releases.
 
 
 How it works
