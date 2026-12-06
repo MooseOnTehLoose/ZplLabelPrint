@@ -46,6 +46,11 @@ You need a JDK (17 or later) and the Android SDK (platform 36).
     ./gradlew assembleDebug        # APK in app/build/outputs/apk/debug/
     ./gradlew testDebugUnitTest    # ZPL encoder tests
 
+Release builds (`./gradlew assembleRelease`) are signed with the key
+described in `~/Android/keys/zplprint-release.properties` (or the file given
+with `-Pzplprint.signing=<file>`), which holds `storeFile`, `storePassword`,
+`keyAlias` and `keyPassword`. Without it they're built unsigned.
+
 
 How it works
 ------------
