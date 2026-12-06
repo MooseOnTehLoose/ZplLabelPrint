@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ZPL Label Print</string>
+    <string name="printer_name">Label printer (ZPL)</string>
+    <string name="printer_not_configured">Open ZPL Label Print and add a printer</string>
+    <string name="printer_unreachable">Not reachable at %1$s. Is the phone on the same network?</string>
+
+    <string name="intro">Prints to ZPL label printers (such as the Westinghouse WHTP203e) over the network. Your saved printers appear in any app\'s Print menu, or share a PDF or image to this app.</string>
+
+    <string name="section_preview">Preview</string>
+    <string name="preview_description">The label as it will print</string>
+    <string name="preview_prev">Previous label</string>
+    <string name="preview_next">Next label</string>
+    <string name="arrow_prev">◀</string>
+    <string name="arrow_next">▶</string>
+    <string name="print">Print</string>
+    <string name="preview_title">%1$s → %2$s</string>
+    <string name="preview_info">Label %1$d of %2$d · %3$s · 203 dpi</string>
+    <string name="preview_rendering">Preparing the preview…</string>
+
+    <string name="section_printer">Printer</string>
+    <string name="no_printers">No saved printers yet. Find one on your network, or add one by its address.</string>
+    <string name="find_printers">Find printers…</string>
+    <string name="add_printer">Add by address</string>
+    <string name="name_hint">Name, e.g. Shipping desk</string>
+    <string name="host_hint">Printer IP address, e.g. 192.168.1.8</string>
+    <string name="port_hint">Port (usually 9100)</string>
+    <string name="label_stock">Labels loaded in this printer</string>
+    <string name="darkness">Darkness: %1$d of 30</string>
+    <string name="rotate180">Print upside down (^POI, as LPrint does)</string>
+    <string name="is_default">★ This is your default printer.</string>
+    <string name="make_default">Make default</string>
+    <string name="delete_printer">Delete</string>
+    <string name="default_suffix">%1$s ★</string>
+    <string name="new_printer">New printer</string>
+    <string name="delete_confirm">Delete %1$s?</string>
+
+    <string name="find_title_searching">Searching your network…</string>
+    <string name="find_title_found">Found %1$d. Tap one to save it.</string>
+    <string name="find_title_none">No printers found</string>
+    <string name="find_none_message">Nothing on this network is listening on port 9100. Check that the phone is on the same Wi-Fi as the printer, or add the printer by its address.</string>
+    <string name="find_item">%1$s\n%2$s · %3$s</string>
+    <string name="find_saved">already saved</string>
+    <string name="find_document_printer">%1$s · a document printer, not ZPL</string>
+    <string name="already_saved">%1$s is already saved.</string>
+    <string name="saved_found">Saved %1$s. Tap Check printer to make sure it\'s a ZPL printer.</string>
+    <string name="saved_document_printer">Saved %1$s, but it says it doesn\'t take ZPL. Labels sent to it may come out as pages of text.</string>
+    <string name="cant_open">Can\'t open %1$s: %2$s</string>
+    <string name="printer_at">Printer at %1$s</string>
+
+    <string name="section_fit">Fitting documents to the label</string>
+    <string name="trim">Trim white margins and enlarge to fit the label</string>
+    <string name="auto_rotate">Turn landscape pages sideways to fit</string>
+
+    <string name="section_actions">Print</string>
+    <string name="check">Check printer</string>
+    <string name="test_label">Print a test label</string>
+    <string name="pick_file">Print a PDF or image…</string>
+    <string name="print_settings">Turn on the print service</string>
+
+    <plurals name="print_n">
+        <item quantity="one">Print</item>
+        <item quantity="other">Print %1$d labels</item>
+    </plurals>
+</resources>

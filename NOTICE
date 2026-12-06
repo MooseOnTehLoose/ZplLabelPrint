@@ -1,0 +1,9 @@
+ZPL Label Print for Android
+
+The ZPL encoder (app/src/main/java/.../zpl/ZplEncoder.kt) and the dithering
+(zpl/Dither.kt) are ports of code from LPrint, licensed under the Apache
+License, Version 2.0:
+
+    LPrint - A Label Printer Application
+    Copyright © 2019-2026 by Michael R Sweet
+    https://github.com/michaelrsweet/lprint

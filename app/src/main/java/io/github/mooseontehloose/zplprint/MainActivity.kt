@@ -1,0 +1,572 @@
+package io.github.mooseontehloose.zplprint
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.View
+import android.view.WindowInsets
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Spinner
+import android.widget.TextView
+import io.github.mooseontehloose.zplprint.zpl.MonoBitmap
+import io.github.mooseontehloose.zplprint.zpl.ZplEncoder
+import java.text.DateFormat
+import java.util.Date
+import java.util.concurrent.Executors
+
+class MainActivity : Activity() {
+
+    private lateinit var settings: Settings
+    private val store get() = settings.printers
+    private lateinit var status: TextView
+    private val worker = Executors.newSingleThreadExecutor()
+    private val renderer = Executors.newSingleThreadExecutor()
+    private val buttons = mutableListOf<Button>()
+
+    // Saved printers, and the one in use (the default when the app opens).
+    private var profiles = listOf<PrinterProfile>()
+    private var current: PrinterProfile? = null
+    private lateinit var printerAdapter: ArrayAdapter<String>
+    /** True while the printer fields are being filled in, so their listeners don't save. */
+    private var binding = false
+
+    // The file being previewed, and its labels as they will print.
+    private var previewUri: Uri? = null
+    private var previewName = ""
+    private var previewLabels: List<MonoBitmap> = emptyList()
+    private var previewIndex = 0
+    /** What [previewLabels] were rendered for; a different key means they're stale. */
+    private var previewKey: String? = null
+    private var renderGeneration = 0
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        settings = Settings(this)
+        status = findViewById(R.id.status)
+
+        // Keep content clear of the status and navigation bars (edge-to-edge).
+        findViewById<View>(R.id.root).setOnApplyWindowInsetsListener { v, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsets.CONSUMED
+        }
+
+        bindPrinterControls()
+        bindFitOptions()
+        bindPreview()
+
+        buttons += button(R.id.check) { checkPrinter() }
+        buttons += button(R.id.test_label) { printTestLabel() }
+        buttons += button(R.id.pick_file) {
+            startActivityForResult(
+                Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/*"))
+                },
+                REQUEST_PICK,
+            )
+        }
+        button(R.id.print_settings) {
+            startActivity(Intent(android.provider.Settings.ACTION_PRINT_SETTINGS))
+        }
+
+        loadPrinters(selectId = store.defaultId)
+        handleIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    override fun onDestroy() {
+        worker.shutdown()
+        renderer.shutdownNow()
+        super.onDestroy()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_PICK && resultCode == RESULT_OK) data?.data?.let { showPreview(it) }
+    }
+
+    @Suppress("DEPRECATION") // the typed getParcelableExtra() needs API 33
+    private fun handleIntent(intent: Intent?) {
+        val uri: Uri? = when (intent?.action) {
+            Intent.ACTION_SEND -> intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            Intent.ACTION_VIEW -> intent.data
+            else -> null
+        }
+        if (uri != null) showPreview(uri)
+    }
+
+    // ---- Saved printers ----
+
+    private fun bindPrinterControls() {
+        printerAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, mutableListOf<String>())
+        val list = findViewById<Spinner>(R.id.printer_list)
+        list.adapter = printerAdapter
+        list.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val p = profiles.getOrNull(position) ?: return
+                if (p.id != current?.id) select(p)
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        buttons += button(R.id.find_printers) { findPrinters() }
+        buttons += button(R.id.add_printer) {
+            val p = store.create(getString(R.string.new_printer), "")
+            loadPrinters(selectId = p.id)
+            findViewById<EditText>(R.id.host).requestFocus()
+        }
+        button(R.id.make_default) {
+            current?.let { store.defaultId = it.id; loadPrinters(selectId = it.id) }
+        }
+        button(R.id.delete_printer) { confirmDelete() }
+
+        findViewById<EditText>(R.id.printer_name).afterChange { edit { p -> p.name = it } }
+        findViewById<EditText>(R.id.host).afterChange { edit { p -> p.host = it.trim() } }
+        findViewById<EditText>(R.id.port).afterChange { text ->
+            text.toIntOrNull()?.takeIf { it in 1..65535 }?.let { port -> edit { p -> p.port = port } }
+        }
+
+        val sizes = findViewById<Spinner>(R.id.label_size)
+        sizes.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, LabelSize.ALL)
+        sizes.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val size = LabelSize.ALL[position]
+                if (current?.labelSize != size) edit { it.labelSize = size }
+                refreshPreview()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        val darknessLabel = findViewById<TextView>(R.id.darkness_label)
+        findViewById<SeekBar>(R.id.darkness).setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                darknessLabel.text = getString(R.string.darkness, progress)
+                edit { it.darkness = progress }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+        findViewById<CheckBox>(R.id.rotate180).setOnCheckedChangeListener { _, checked -> edit { it.rotate180 = checked } }
+    }
+
+    /** Re-reads the saved printers and selects [selectId] (or the default, or the first). */
+    private fun loadPrinters(selectId: String?) {
+        profiles = store.allDefaultFirst()
+        val chosen = profiles.firstOrNull { it.id == selectId }
+            ?: profiles.firstOrNull { it.id == store.defaultId }
+            ?: profiles.firstOrNull()
+        refreshPrinterNames()
+        val empty = profiles.isEmpty()
+        findViewById<View>(R.id.printer_list).visibility = if (empty) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.printer_empty).visibility = if (empty) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.printer_fields).visibility = if (empty) View.GONE else View.VISIBLE
+        current = null
+        if (chosen != null) {
+            findViewById<Spinner>(R.id.printer_list).setSelection(profiles.indexOf(chosen))
+            select(chosen)
+        } else {
+            updatePreviewTitle()
+        }
+    }
+
+    /**
+     * Updates the names in the printer list, keeping the selection. The list
+     * is changed in one go, so it never looks empty and loses its selection.
+     */
+    private fun refreshPrinterNames() {
+        val defaultId = store.defaultId
+        printerAdapter.setNotifyOnChange(false) // notifyDataSetChanged() turns it back on
+        printerAdapter.clear()
+        printerAdapter.addAll(profiles.map { p ->
+            val name = p.name.ifBlank { getString(R.string.new_printer) }
+            val shown = if (p.id == defaultId) getString(R.string.default_suffix, name) else name
+            if (p.host.isBlank()) shown else "$shown — ${p.address}"
+        })
+        printerAdapter.notifyDataSetChanged()
+    }
+
+    private fun select(p: PrinterProfile) {
+        current = p
+        binding = true
+        findViewById<EditText>(R.id.printer_name).setText(p.name)
+        findViewById<EditText>(R.id.host).setText(p.host)
+        findViewById<EditText>(R.id.port).setText(p.port.toString())
+        findViewById<Spinner>(R.id.label_size).setSelection(LabelSize.ALL.indexOf(p.labelSize))
+        findViewById<SeekBar>(R.id.darkness).progress = p.darkness
+        findViewById<TextView>(R.id.darkness_label).text = getString(R.string.darkness, p.darkness)
+        findViewById<CheckBox>(R.id.rotate180).isChecked = p.rotate180
+        binding = false
+
+        val isDefault = p.id == store.defaultId
+        findViewById<View>(R.id.default_note).visibility = if (isDefault) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.make_default).visibility = if (isDefault) View.GONE else View.VISIBLE
+        refreshPreview()
+    }
+
+    /** Changes the selected printer and saves it. */
+    private fun edit(change: (PrinterProfile) -> Unit) {
+        if (binding) return
+        val p = current ?: return
+        change(p)
+        store.save(p)
+        refreshPrinterNames()
+        updatePreviewTitle()
+    }
+
+    private fun confirmDelete() {
+        val p = current ?: return
+        AlertDialog.Builder(this)
+            .setMessage(getString(R.string.delete_confirm, p.name))
+            .setPositiveButton(R.string.delete_printer) { _, _ ->
+                store.delete(p.id)
+                loadPrinters(selectId = store.defaultId)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    // ---- Finding printers on the network ----
+
+    private fun findPrinters() {
+        val found = mutableListOf<PrinterFinder.Found>()
+        val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf<String>())
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.find_title_searching)
+            .setAdapter(adapter) { _, which -> found.getOrNull(which)?.let { saveFound(it) } }
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+
+        fun describe(f: PrinterFinder.Found): String {
+            val saved = store.findByAddress(f.host, f.port)
+            val how = when {
+                saved != null -> getString(R.string.find_saved)
+                f.documentPrinter -> getString(R.string.find_document_printer, f.source)
+                else -> f.source
+            }
+            return getString(R.string.find_item, saved?.name ?: f.name ?: f.host, "${f.host}:${f.port}", how)
+        }
+
+        val finder = PrinterFinder(
+            this,
+            onFound = { f ->
+                val i = found.indexOfFirst { it.host == f.host && it.port == f.port }
+                if (i < 0) {
+                    found += f
+                } else {
+                    val old = found[i]
+                    // Prefer a Bonjour name over a DNS name over none.
+                    val bonjour = old.source == BONJOUR || f.source == BONJOUR
+                    val name = if (f.source == BONJOUR) f.name ?: old.name else old.name ?: f.name
+                    found[i] = old.copy(
+                        name = name,
+                        source = if (bonjour) BONJOUR else old.source,
+                        documentPrinter = old.documentPrinter || f.documentPrinter,
+                    )
+                }
+                // Likely label printers first; office printers last.
+                found.sortBy { it.documentPrinter }
+                adapter.clear()
+                adapter.addAll(found.map(::describe))
+            },
+            onDone = {
+                if (!dialog.isShowing) return@PrinterFinder
+                if (found.isEmpty()) {
+                    dialog.dismiss()
+                    AlertDialog.Builder(this)
+                        .setTitle(R.string.find_title_none)
+                        .setMessage(R.string.find_none_message)
+                        .setPositiveButton(android.R.string.ok, null)
+                        .show()
+                } else {
+                    dialog.setTitle(getString(R.string.find_title_found, found.size))
+                }
+            },
+        )
+        dialog.setOnDismissListener { finder.stop() }
+        dialog.show()
+        finder.start()
+    }
+
+    private fun saveFound(f: PrinterFinder.Found) {
+        val existing = store.findByAddress(f.host, f.port)
+        if (existing != null) {
+            loadPrinters(selectId = existing.id)
+            status.text = getString(R.string.already_saved, existing.name)
+            return
+        }
+        val p = store.create(f.name ?: getString(R.string.printer_at, f.host), f.host, f.port)
+        loadPrinters(selectId = p.id)
+        status.text = getString(if (f.documentPrinter) R.string.saved_document_printer else R.string.saved_found, p.name)
+    }
+
+    // ---- Fitting options ----
+
+    private fun bindFitOptions() {
+        checkbox(R.id.trim, settings.trimMargins) { settings.trimMargins = it; refreshPreview() }
+        checkbox(R.id.auto_rotate, settings.autoRotate) { settings.autoRotate = it; refreshPreview() }
+    }
+
+    // ---- Preview ----
+
+    private fun bindPreview() {
+        button(R.id.preview_prev) { showPreviewLabel(previewIndex - 1) }
+        button(R.id.preview_next) { showPreviewLabel(previewIndex + 1) }
+        button(R.id.preview_cancel) { hidePreview() }
+        buttons += button(R.id.preview_print) { printPreview() }
+    }
+
+    /** Renders [uri] for the selected printer and shows it, ready to print. */
+    private fun showPreview(uri: Uri) {
+        previewUri = uri
+        previewName = displayName(uri)
+        previewKey = null
+        previewLabels = emptyList()
+        findViewById<View>(R.id.preview_panel).visibility = View.VISIBLE
+        findViewById<ScrollView>(R.id.root).let { it.post { it.smoothScrollTo(0, 0) } }
+        refreshPreview()
+    }
+
+    private fun hidePreview() {
+        renderGeneration++
+        previewUri = null
+        previewLabels = emptyList()
+        previewKey = null
+        findViewById<ImageView>(R.id.preview_image).setImageDrawable(null)
+        findViewById<View>(R.id.preview_panel).visibility = View.GONE
+    }
+
+    private fun renderKey(size: LabelSize) = "${size.id}/${settings.trimMargins}/${settings.autoRotate}"
+
+    /** Re-renders the preview if the label size or fitting options changed. */
+    private fun refreshPreview() {
+        val uri = previewUri ?: return
+        updatePreviewTitle()
+        val size = current?.labelSize ?: LabelSize.DEFAULT
+        val key = renderKey(size)
+        if (key == previewKey) return
+        previewKey = key
+        val generation = ++renderGeneration
+        val options = settings.renderOptions()
+
+        findViewById<View>(R.id.preview_progress).visibility = View.VISIBLE
+        findViewById<Button>(R.id.preview_print).isEnabled = false
+        findViewById<TextView>(R.id.preview_info).text = getString(R.string.preview_rendering)
+        renderer.execute {
+            val result = runCatching { LabelRenderer.renderUri(contentResolver, uri, cacheDir, size, options) }
+            runOnUiThread {
+                if (generation != renderGeneration || isDestroyed) return@runOnUiThread
+                findViewById<View>(R.id.preview_progress).visibility = View.GONE
+                result.onSuccess { labels ->
+                    previewLabels = labels
+                    findViewById<Button>(R.id.preview_print).apply {
+                        isEnabled = true
+                        text = resources.getQuantityString(R.plurals.print_n, labels.size, labels.size)
+                    }
+                    showPreviewLabel(0)
+                }.onFailure { e ->
+                    hidePreview()
+                    status.text = getString(R.string.cant_open, previewName, e.message ?: e.toString())
+                }
+            }
+        }
+    }
+
+    private fun showPreviewLabel(index: Int) {
+        val labels = previewLabels
+        if (labels.isEmpty()) return
+        previewIndex = index.coerceIn(0, labels.size - 1)
+        val label = labels[previewIndex]
+        val bitmap = Bitmap.createBitmap(label.toArgb(), label.width, label.height, Bitmap.Config.ARGB_8888)
+        findViewById<ImageView>(R.id.preview_image).setImageBitmap(bitmap)
+
+        val size = current?.labelSize ?: LabelSize.DEFAULT
+        findViewById<TextView>(R.id.preview_info).text =
+            getString(R.string.preview_info, previewIndex + 1, labels.size, size.label)
+        val many = labels.size > 1
+        findViewById<Button>(R.id.preview_prev).apply {
+            visibility = if (many) View.VISIBLE else View.INVISIBLE
+            isEnabled = previewIndex > 0
+        }
+        findViewById<Button>(R.id.preview_next).apply {
+            visibility = if (many) View.VISIBLE else View.INVISIBLE
+            isEnabled = previewIndex < labels.size - 1
+        }
+    }
+
+    private fun updatePreviewTitle() {
+        if (previewUri == null) return
+        val to = current?.let { it.name.ifBlank { it.address } } ?: getString(R.string.find_title_none)
+        findViewById<TextView>(R.id.preview_title).text = getString(R.string.preview_title, previewName, to)
+    }
+
+    private fun printPreview() {
+        val p = current ?: return
+        val labels = previewLabels
+        if (labels.isEmpty() || previewKey != renderKey(p.labelSize)) return
+        runInBackground("Printing $previewName on ${p.name}…", onSuccess = { hidePreview() }) {
+            send(labels, p)
+            "Sent ${labels.size} label(s) to ${p.name}."
+        }
+    }
+
+    // ---- Printing ----
+
+    private fun checkPrinter() {
+        val p = current ?: return
+        runInBackground("Contacting ${p.address}…") {
+            val reply = p.client().hostIdentification()
+            if (reply.isEmpty()) {
+                "Connected, but the printer didn't answer ~HI. It may still print."
+            } else {
+                // A printer saved from a network search gets its model as its name.
+                val model = reply.substringBefore(',').trim()
+                if (model.isNotEmpty() && p.name == getString(R.string.printer_at, p.host)) {
+                    runOnUiThread {
+                        p.name = model
+                        store.save(p)
+                        loadPrinters(selectId = p.id)
+                    }
+                }
+                "Connected. Printer says: $reply"
+            }
+        }
+    }
+
+    private fun printTestLabel() {
+        val p = current ?: return
+        val size = p.labelSize
+        runInBackground("Printing a test label on ${p.name}…") {
+            send(listOf(testLabel(size, p)), p)
+            "Sent a ${size.label} test label to ${p.name}."
+        }
+    }
+
+    private fun send(labels: List<MonoBitmap>, p: PrinterProfile) {
+        p.client().send(ZplEncoder.encodeJob(labels, p.zplOptions()))
+    }
+
+    private fun runInBackground(start: String, onSuccess: () -> Unit = {}, task: () -> String) {
+        if (current?.isConfigured != true) {
+            status.text = getString(R.string.printer_not_configured)
+            return
+        }
+        status.text = start
+        buttons.forEach { it.isEnabled = false }
+        worker.execute {
+            var ok = true
+            val message = try {
+                task()
+            } catch (e: Exception) {
+                ok = false
+                "Failed: ${e.message ?: e}"
+            }
+            runOnUiThread {
+                status.text = message
+                buttons.forEach { it.isEnabled = true }
+                if (ok) onSuccess()
+            }
+        }
+    }
+
+    /** A label with a border, text, a gray ramp and an arrow showing which way is up. */
+    private fun testLabel(size: LabelSize, p: PrinterProfile): MonoBitmap {
+        val w = size.widthDots
+        val h = size.heightDots
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.WHITE)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 6f
+        canvas.drawRect(8f, 8f, w - 8f, h - 8f, paint)
+        paint.style = Paint.Style.FILL
+
+        val text = h / 14f
+        paint.typeface = Typeface.DEFAULT_BOLD
+        paint.textSize = text
+        canvas.drawText("▲ TOP", 30f, 30f + text, paint)
+        paint.typeface = Typeface.DEFAULT
+        paint.textSize = text * 0.6f
+        val lines = listOf(
+            "ZPL Label Print test",
+            size.label + " at 203 dpi",
+            "${p.name} (${p.host})",
+            DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date()),
+        )
+        lines.forEachIndexed { i, line -> canvas.drawText(line, 30f, 30f + text * (2.2f + i * 0.8f), paint) }
+
+        // Gray ramp, to check darkness and dithering.
+        val rampTop = 30f + text * 5.6f
+        val rampHeight = text * 0.9f
+        if (rampTop + rampHeight < h - 20) {
+            val steps = 10
+            val stepWidth = (w - 60f) / steps
+            for (i in 0 until steps) {
+                val g = 255 - 255 * (i + 1) / steps
+                paint.color = Color.rgb(g, g, g)
+                canvas.drawRect(30f + i * stepWidth, rampTop, 30f + (i + 1) * stepWidth, rampTop + rampHeight, paint)
+            }
+        }
+
+        val label = LabelRenderer.render(
+            LabelRenderer.ImageSource(bitmap), size,
+            LabelRenderer.Options(trimMargins = false, autoRotate = false),
+        )
+        bitmap.recycle()
+        return label
+    }
+
+    private fun displayName(uri: Uri): String =
+        runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull() ?: uri.lastPathSegment ?: "file"
+
+    private fun button(id: Int, onClick: () -> Unit): Button =
+        findViewById<Button>(id).apply { setOnClickListener { onClick() } }
+
+    private fun checkbox(id: Int, value: Boolean, onChange: (Boolean) -> Unit) {
+        findViewById<CheckBox>(id).apply {
+            isChecked = value
+            setOnCheckedChangeListener { _, checked -> onChange(checked) }
+        }
+    }
+
+    private fun EditText.afterChange(onChange: (String) -> Unit) = addTextChangedListener(object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+        override fun afterTextChanged(s: Editable?) = onChange(s.toString())
+    })
+
+    companion object {
+        private const val REQUEST_PICK = 1
+        private const val BONJOUR = "Bonjour"
+    }
+}
