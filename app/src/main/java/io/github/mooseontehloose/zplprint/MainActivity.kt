@@ -152,6 +152,10 @@ class MainActivity : Activity() {
         if (intent?.action == PrintLabelsIntent.ACTION) {
             val uri = PrintLabelsIntent.uri(intent)
             val size = PrintLabelsIntent.size(intent)
+            // The printer the labels were laid out for, if the app chose one.
+            intent.getStringExtra(PrintLabelsIntent.EXTRA_PRINTER_ID)
+                ?.takeIf { id -> store.get(id) != null && id != current?.id }
+                ?.let { loadPrinters(selectId = it) }
             if (uri != null) showPreview(uri, exactSize = size)
             return
         }

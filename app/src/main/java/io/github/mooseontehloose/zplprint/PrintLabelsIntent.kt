@@ -12,6 +12,7 @@ import android.net.Uri
  *         .setDataAndType(pdfUri, "application/pdf")
  *         .putExtra(EXTRA_WIDTH_MILS, 4000)
  *         .putExtra(EXTRA_HEIGHT_MILS, 2000)
+ *         .putExtra(EXTRA_PRINTER_ID, id)   // optional: a printer from PrintersProvider
  *         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
  *
  * Each PDF page is one label, exactly the given size (in thousandths of an
@@ -23,6 +24,8 @@ object PrintLabelsIntent {
     const val ACTION = "io.github.mooseontehloose.zplprint.action.PRINT_LABELS"
     const val EXTRA_WIDTH_MILS = "io.github.mooseontehloose.zplprint.extra.WIDTH_MILS"
     const val EXTRA_HEIGHT_MILS = "io.github.mooseontehloose.zplprint.extra.HEIGHT_MILS"
+    /** The saved printer to print on (its id from [PrintersProvider]); else the one last used. */
+    const val EXTRA_PRINTER_ID = "io.github.mooseontehloose.zplprint.extra.PRINTER_ID"
 
     /** The labels' size, if the intent gives a sensible one. */
     fun size(intent: Intent): LabelSize? {

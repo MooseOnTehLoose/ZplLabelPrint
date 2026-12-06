@@ -33,7 +33,10 @@ printer's port 9100.
 - **Labels from other apps**: [Label Maker](https://github.com/MooseOnTehLoose/LabelMaker)
   (or any app) can send a PDF of labels it has laid out at an exact size;
   they're printed as they are, not trimmed or turned. See
-  `PrintLabelsIntent.kt` for how to send them.
+  `PrintLabelsIntent.kt` for how to send them. Other apps can also read
+  the saved printers' names, resolutions and loaded label sizes (never
+  their addresses), so labels are laid out for the right printer: see
+  `PrintersProvider.kt`.
 
 Requires Android 11 or later. The phone must be on the same network as the
 printer.
@@ -99,6 +102,7 @@ How it works
 | `PrinterClient.kt` | Raw TCP to port 9100, and the `~HI` identification and `~HS` status queries |
 | `PrinterProfile.kt` | Saved printers and the default |
 | `PrinterFinder.kt` | Finds printers: Bonjour (`_pdl-datastream._tcp`) and a port-9100 sweep of the subnet |
+| `PrintLabelsIntent.kt`, `PrintersProvider.kt` | Labels from other apps, and the saved printers they can see |
 | `LabelPrintService.kt` | The Android print service |
 | `MainActivity.kt` | Printers, settings, preview, test label, and printing files |
 

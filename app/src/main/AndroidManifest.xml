@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- To find the Wi-Fi subnet to search for printers -->
@@ -41,6 +42,14 @@
                 <data android:mimeType="application/pdf" />
             </intent-filter>
         </activity>
+
+        <!-- Saved printers' names, resolutions and label sizes, for Label Maker. Open to
+             any app on purpose: it holds nothing private (no addresses) and is read-only. -->
+        <provider
+            android:name=".PrintersProvider"
+            android:authorities="io.github.mooseontehloose.zplprint.printers"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
 
         <service
             android:name=".LabelPrintService"
