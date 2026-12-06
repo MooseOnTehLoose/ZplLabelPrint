@@ -1,8 +1,11 @@
 package io.github.mooseontehloose.zplprint
 
 import android.content.Context
+import io.github.mooseontehloose.zplprint.zpl.MediaTracking
+import io.github.mooseontehloose.zplprint.zpl.MonoBitmap
 import io.github.mooseontehloose.zplprint.zpl.ZplOptions
 import java.util.UUID
+import kotlin.math.roundToInt
 
 /** A saved printer: where it is, and the label stock and settings it uses. */
 data class PrinterProfile(
@@ -15,6 +18,13 @@ data class PrinterProfile(
     var darkness: Int = 15,
     /** Print upside down (^POI), as LPrint does. */
     var rotate180: Boolean = true,
+    /** Dots per inch: 203 unless the printer reports otherwise (see [LabelSize.RESOLUTIONS]). */
+    var dpi: Int = LabelSize.DPI,
+    var tracking: MediaTracking = MediaTracking.MARK,
+    /** Alignment: millimetres to move the print right (negative: left), as the label reads. */
+    var offsetXmm: Float = 0f,
+    /** Alignment: millimetres to move the print down (negative: up), as the label reads. */
+    var offsetYmm: Float = 0f,
 ) {
     var labelSize: LabelSize
         get() = LabelSize.byId(labelSizeId)
@@ -24,7 +34,21 @@ data class PrinterProfile(
     val address: String get() = "$host:$port"
 
     fun client() = PrinterClient(host, port)
-    fun zplOptions() = ZplOptions(darkness = darkness, rotate180 = rotate180)
+    fun zplOptions() = ZplOptions(darkness = darkness, rotate180 = rotate180, tracking = tracking)
+
+    /** Millimetres to dots at this printer's resolution. */
+    fun mmToDots(mm: Float): Int = (mm * dpi / 25.4f).roundToInt()
+
+    /**
+     * The labels as they go to this printer, moved by the alignment offsets.
+     * The preview shows them unmoved: the offsets correct the printer, so the
+     * printed label should look like the preview.
+     */
+    fun aligned(labels: List<MonoBitmap>): List<MonoBitmap> {
+        val dx = mmToDots(offsetXmm)
+        val dy = mmToDots(offsetYmm)
+        return labels.map { it.shifted(dx, dy) }
+    }
 
     override fun toString() = name
 }
@@ -58,6 +82,11 @@ class PrinterStore(context: Context) {
             labelSizeId = prefs.getString("p.$id.size", LabelSize.DEFAULT.id)!!,
             darkness = prefs.getInt("p.$id.darkness", 15),
             rotate180 = prefs.getBoolean("p.$id.rotate180", true),
+            dpi = prefs.getInt("p.$id.dpi", LabelSize.DPI),
+            tracking = runCatching { MediaTracking.valueOf(prefs.getString("p.$id.tracking", null)!!) }
+                .getOrDefault(MediaTracking.MARK),
+            offsetXmm = prefs.getFloat("p.$id.offsetX", 0f),
+            offsetYmm = prefs.getFloat("p.$id.offsetY", 0f),
         )
     }
 
@@ -70,6 +99,10 @@ class PrinterStore(context: Context) {
             .putString("p.${p.id}.size", p.labelSizeId)
             .putInt("p.${p.id}.darkness", p.darkness.coerceIn(0, 30))
             .putBoolean("p.${p.id}.rotate180", p.rotate180)
+            .putInt("p.${p.id}.dpi", p.dpi)
+            .putString("p.${p.id}.tracking", p.tracking.name)
+            .putFloat("p.${p.id}.offsetX", p.offsetXmm)
+            .putFloat("p.${p.id}.offsetY", p.offsetYmm)
             .apply()
         if (p.id !in order) order = order + p.id
         if (prefs.getString("default", null) == null) defaultId = p.id
@@ -77,7 +110,7 @@ class PrinterStore(context: Context) {
 
     fun delete(id: String) {
         val e = prefs.edit()
-        for (k in listOf("name", "host", "port", "size", "darkness", "rotate180")) e.remove("p.$id.$k")
+        for (k in listOf("name", "host", "port", "size", "darkness", "rotate180", "dpi", "tracking", "offsetX", "offsetY")) e.remove("p.$id.$k")
         e.apply()
         order = order - id
         if (prefs.getString("default", null) == id) defaultId = order.firstOrNull()

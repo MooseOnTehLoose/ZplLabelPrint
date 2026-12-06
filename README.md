@@ -16,7 +16,12 @@ printer's port 9100.
   default, which the app opens with.
 - White margins are trimmed and landscape pages turned, so a shipping label
   on a letter-size PDF fills the 4x6 label. Both can be turned off.
-- Label sizes from 4x6 down to 2x1 in, at 203 dpi, with adjustable darkness.
+- Label sizes from 4x6 down to 2x1 in, with adjustable darkness.
+- 203, 300 and 600 dpi printers: **Check printer** reads the resolution
+  from the printer and sets it.
+- Per printer: how it finds each label (gaps or marks as LPrint sends them,
+  standard ZPL gaps, or a continuous roll), and an alignment nudge in mm
+  for printers that print slightly off-center.
 
 Requires Android 11 or later. The phone must be on the same network as the
 printer.

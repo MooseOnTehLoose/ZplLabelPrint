@@ -3,7 +3,7 @@
 
 Images are shown as the bitmap was sent (before the printer's ^POI flip).
 
-    python3 tools/zpl2png.py job-001.zpl [OUTDIR]
+    python3 tools/zpl2png.py job-001.zpl [OUTDIR] [DPI]
 """
 import os
 import re
@@ -69,12 +69,13 @@ def decode_gfa(total, bpr, payload):
 def main():
     path = sys.argv[1]
     outdir = sys.argv[2] if len(sys.argv) > 2 else os.path.dirname(path) or "."
+    dpi = int(sys.argv[3]) if len(sys.argv) > 3 else 203
     text = open(path, "rb").read().decode("ascii", "replace")
     base = os.path.splitext(os.path.basename(path))[0]
     header = text.split("^XA", 1)[0].strip().replace("\n", " ")
     print(f"{path}: job header: {header}")
     for i, label in enumerate(re.findall(r"\^XA(.*?)\^XZ", text, re.S), 1):
-        cmds = " ".join(re.findall(r"\^(?:PO|PW|MN|MT|PQ|LH|LT)[^\^\n]*", label))
+        cmds = " ".join(re.findall(r"\^(?:PO|PW|MN|MT|PQ|LH|LT|LL)[^\^\n]*", label))
         m = re.search(r"\^GFA,(\d+),(\d+),(\d+),(.*?)\^FS", label, re.S)
         if not m:
             print(f"  label {i}: no ^GFA ({cmds})")
@@ -88,7 +89,7 @@ def main():
         img.save(out)
         ink = sum(bin(b).count("1") for r in rows for b in r) / (w * h)
         bbox = Image.eval(img, lambda v: 255 - v).getbbox()
-        print(f"  label {i}: {w}x{h} ({w/203:.2f}x{h/203:.2f} in), ink {ink:.1%}, "
+        print(f"  label {i}: {w}x{h} ({w/dpi:.2f}x{h/dpi:.2f} in at {dpi} dpi), ink {ink:.1%}, "
               f"content box {bbox} -> {out}\n    {cmds}")
 
 

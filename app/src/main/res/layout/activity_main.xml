@@ -218,6 +218,69 @@
                 android:text="@string/rotate180" />
 
             <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/resolution" />
+
+            <Spinner
+                android:id="@+id/printer_dpi"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/tracking" />
+
+            <Spinner
+                android:id="@+id/tracking"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/alignment" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/alignment_help"
+                android:textAppearance="?android:attr/textAppearanceSmall" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/offset_x"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:autofillHints=""
+                    android:hint="@string/offset_x_hint"
+                    android:inputType="numberDecimal|numberSigned"
+                    android:minHeight="48dp" />
+
+                <EditText
+                    android:id="@+id/offset_y"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:autofillHints=""
+                    android:hint="@string/offset_y_hint"
+                    android:inputType="numberDecimal|numberSigned"
+                    android:minHeight="48dp" />
+            </LinearLayout>
+
+            <TextView
                 android:id="@+id/default_note"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

@@ -23,5 +23,6 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("autoRotate", true)
         set(v) = prefs.edit().putBoolean("autoRotate", v).apply()
 
-    fun renderOptions() = LabelRenderer.Options(trimMargins = trimMargins, autoRotate = autoRotate)
+    /** How to fit documents onto labels for a printer of [dpi] dots per inch. */
+    fun renderOptions(dpi: Int) = LabelRenderer.Options(trimMargins = trimMargins, autoRotate = autoRotate, dpi = dpi)
 }

@@ -71,7 +71,19 @@ class PrinterClient(private val host: String, private val port: Int = 9100) {
         return reply.toByteArray()
     }
 
+    /** A ~HI reply, e.g. "WHTP203e,V1.0,8,8192KB": model, firmware, dots per mm, memory. */
+    data class HostId(val model: String, val firmware: String, val dotsPerMm: Int?) {
+        /** The printer's resolution in dots per inch, if it reported a known one. */
+        val dpi: Int? get() = dotsPerMm?.let(LabelSize::dpiForDotsPerMm)
+    }
+
     companion object {
+        fun parseHostId(reply: String): HostId? {
+            val fields = reply.split(',').map { it.trim() }
+            if (fields.isEmpty() || fields[0].isEmpty()) return null
+            return HostId(fields[0], fields.getOrElse(1) { "" }, fields.getOrNull(2)?.toIntOrNull())
+        }
+
         private const val CONNECT_TIMEOUT_MS = 5000
         private const val CHUNK = 8192
         private const val STX = 0x02

@@ -27,10 +27,38 @@ class MonoBitmap(val width: Int, val height: Int) {
         return px
     }
 
+    /**
+     * A copy moved [dx] dots right and [dy] dots down (negative: left, up).
+     * What moves past an edge is cut off; the space left behind is white.
+     */
+    fun shifted(dx: Int, dy: Int): MonoBitmap {
+        if (dx == 0 && dy == 0) return this
+        val out = MonoBitmap(width, height)
+        for (y in 0 until height) {
+            val ty = y + dy
+            if (ty !in 0 until height) continue
+            for (x in 0 until width) {
+                val tx = x + dx
+                if (tx in 0 until width && isBlack(x, y)) out.setBlack(tx, ty)
+            }
+        }
+        return out
+    }
+
     private companion object {
         const val BLACK = 0xFF000000.toInt()
         const val WHITE = 0xFFFFFFFF.toInt()
     }
+}
+
+/** How the printer finds the start of each label (ZPL ^MN). */
+enum class MediaTracking {
+    /** ^MNM, which LPrint sends for both gap and black-mark labels. Works on the WHTP203e. */
+    MARK,
+    /** ^MNY: gaps (or notches) between labels, the standard ZPL setting. */
+    WEB,
+    /** ^MNN with ^LL: a continuous roll, cut or torn to the label length. */
+    CONTINUOUS,
 }
 
 data class ZplOptions(
@@ -40,6 +68,7 @@ data class ZplOptions(
     val rotate180: Boolean = true,
     /** Direct thermal (^MTD) rather than thermal transfer (^MTT). */
     val directThermal: Boolean = true,
+    val tracking: MediaTracking = MediaTracking.MARK,
 )
 
 /**
@@ -69,9 +98,16 @@ object ZplEncoder {
         out.ascii("^XA\n")
         out.ascii(if (options.rotate180) "^POI\n" else "^PON\n")
         out.ascii("^PW${label.width}\n^LH0,0\n^LT0\n")
-        // LPrint sends ^MNM for "gap" media tracking (it only special-cases
-        // continuous and web), and that is what works on the WHTP203e today.
-        out.ascii("^MNM\n")
+        // As lprint_zpl_rstartpage(): LPrint sends ^MNM for both gap and mark
+        // tracking (only continuous and web are special-cased), and that is
+        // what works on the WHTP203e.
+        out.ascii(
+            when (options.tracking) {
+                MediaTracking.CONTINUOUS -> "^LL${label.height}\n^MNN\n"
+                MediaTracking.WEB -> "^MNY\n"
+                MediaTracking.MARK -> "^MNM\n"
+            },
+        )
         out.ascii(if (options.directThermal) "^MTD\n" else "^MTT\n")
         out.ascii("^PQ1, 0, 0, N\n")
         out.ascii("^FO0,0^GFA,$total,$total,${label.bytesPerRow},")

@@ -4,7 +4,10 @@
 Each connection is saved to OUTDIR/job-NNN.zpl. A ~HI query gets a
 WHTP203e-like reply. The emulator reaches this PC at 10.0.2.2.
 
-    python3 tools/fake_printer.py [OUTDIR] [PORT]
+    python3 tools/fake_printer.py [OUTDIR] [PORT] [DOTS_PER_MM]
+
+DOTS_PER_MM is what ~HI reports: 8 (203 dpi, the default), 12 (300 dpi)
+or 24 (600 dpi).
 """
 import os
 import socket
@@ -13,7 +16,8 @@ import threading
 
 OUTDIR = sys.argv[1] if len(sys.argv) > 1 else "captured"
 PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 9100
-HI_REPLY = b"\x02WHTP203e-FAKE,V1.0,8,8192KB\x03"
+DPMM = int(sys.argv[3]) if len(sys.argv) > 3 else 8
+HI_REPLY = f"\x02WHTP203e-FAKE,V1.0,{DPMM},8192KB\x03".encode("ascii")
 
 os.makedirs(OUTDIR, exist_ok=True)
 lock = threading.Lock()

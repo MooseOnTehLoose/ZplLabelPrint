@@ -20,7 +20,7 @@ import java.util.concurrent.Executors
 
 /**
  * Android print service: shows each saved printer in the system Print dialog
- * (the default first), renders each page to a 203 dpi label and sends it as
+ * (the default first), renders each page at the printer's resolution and sends it as
  * ZPL over port 9100.
  */
 class LabelPrintService : PrintService() {
@@ -69,7 +69,7 @@ class LabelPrintService : PrintService() {
                 ParcelFileDescriptor.AutoCloseInputStream(data).use { input ->
                     tmp.outputStream().use { input.copyTo(it) }
                 }
-                val pages = LabelRenderer.renderPdf(tmp, size, settings.renderOptions(), landscape)
+                val pages = printer.aligned(LabelRenderer.renderPdf(tmp, size, settings.renderOptions(printer.dpi), landscape))
                 val labels = List(copies) { pages }.flatten()
                 val zpl = ZplEncoder.encodeJob(labels, printer.zplOptions())
                 if (id !in cancelled) printer.client().send(zpl)
@@ -153,7 +153,7 @@ class LabelPrintService : PrintService() {
             val caps = PrinterCapabilitiesInfo.Builder(printerId).apply {
                 val default = p.labelSize
                 LabelSize.ALL.forEach { addMediaSize(it.toMediaSize(), it == default) }
-                addResolution(PrintAttributes.Resolution("203dpi", "203 dpi", LabelSize.DPI, LabelSize.DPI), true)
+                addResolution(PrintAttributes.Resolution("${p.dpi}dpi", "${p.dpi} dpi", p.dpi, p.dpi), true)
                 setColorModes(PrintAttributes.COLOR_MODE_MONOCHROME, PrintAttributes.COLOR_MODE_MONOCHROME)
                 setMinMargins(PrintAttributes.Margins.NO_MARGINS)
             }.build()

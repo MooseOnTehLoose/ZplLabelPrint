@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">ZPL Label Print</string>
     <string name="printer_name">Label printer (ZPL)</string>
     <string name="printer_not_configured">Open ZPL Label Print and add a printer</string>
@@ -15,7 +15,7 @@
     <string name="arrow_next">▶</string>
     <string name="print">Print</string>
     <string name="preview_title">%1$s → %2$s</string>
-    <string name="preview_info">Label %1$d of %2$d · %3$s · 203 dpi</string>
+    <string name="preview_info" tools:ignore="PluralsCandidate">Label %1$d of %2$d · %3$s · %4$d dpi</string>
     <string name="preview_rendering">Preparing the preview…</string>
 
     <string name="section_printer">Printer</string>
@@ -28,6 +28,16 @@
     <string name="label_stock">Labels loaded in this printer</string>
     <string name="darkness">Darkness: %1$d of 30</string>
     <string name="rotate180">Print upside down (^POI, as LPrint does)</string>
+    <string name="resolution">Printer resolution</string>
+    <string name="dpi_item" tools:ignore="PluralsCandidate">%1$d dpi</string>
+    <string name="tracking">How the printer finds each label</string>
+    <string name="tracking_mark">Gaps or black marks, as LPrint sends them (^MNM)</string>
+    <string name="tracking_web">Gaps between labels, standard ZPL (^MNY)</string>
+    <string name="tracking_continuous">Continuous roll, no gaps (^MNN)</string>
+    <string name="alignment">Alignment (mm)</string>
+    <string name="alignment_help">If labels print off-center, move the print. Use negative numbers for left and up.</string>
+    <string name="offset_x_hint">Right, e.g. 0.5</string>
+    <string name="offset_y_hint">Down, e.g. -1</string>
     <string name="is_default">★ This is your default printer.</string>
     <string name="make_default">Make default</string>
     <string name="delete_printer">Delete</string>
@@ -54,6 +64,9 @@
 
     <string name="section_actions">Print</string>
     <string name="check">Check printer</string>
+    <string name="check_reply">Connected. Printer says: %1$s</string>
+    <string name="check_reply_dpi" tools:ignore="PluralsCandidate">Connected. Printer says: %1$s\nIt prints at %2$d dpi; this printer is now set to that.</string>
+    <string name="check_no_reply">Connected, but the printer didn\'t answer ~HI. It may still print.</string>
     <string name="test_label">Print a test label</string>
     <string name="pick_file">Print a PDF or image…</string>
     <string name="print_settings">Turn on the print service</string>

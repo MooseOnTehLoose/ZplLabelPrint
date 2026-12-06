@@ -25,6 +25,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
+import io.github.mooseontehloose.zplprint.zpl.MediaTracking
 import io.github.mooseontehloose.zplprint.zpl.MonoBitmap
 import io.github.mooseontehloose.zplprint.zpl.ZplEncoder
 import java.text.DateFormat
@@ -52,6 +53,8 @@ class MainActivity : Activity() {
     private var previewName = ""
     private var previewLabels: List<MonoBitmap> = emptyList()
     private var previewIndex = 0
+    /** The label to show once the preview is rendered (restored after the screen is rebuilt). */
+    private var pendingPreviewIndex = 0
     /** What [previewLabels] were rendered for; a different key means they're stale. */
     private var previewKey: String? = null
     private var renderGeneration = 0
@@ -89,8 +92,26 @@ class MainActivity : Activity() {
             startActivity(Intent(android.provider.Settings.ACTION_PRINT_SETTINGS))
         }
 
-        loadPrinters(selectId = store.defaultId)
-        handleIntent(intent)
+        if (savedInstanceState == null) {
+            loadPrinters(selectId = store.defaultId)
+            handleIntent(intent)
+        } else {
+            // The screen was rebuilt (dark mode switched, say): put back the
+            // printer and preview, rather than handling the launch intent again.
+            loadPrinters(selectId = savedInstanceState.getString(STATE_PRINTER) ?: store.defaultId)
+            status.text = savedInstanceState.getCharSequence(STATE_STATUS)
+            @Suppress("DEPRECATION") // the typed getParcelable() needs API 33
+            val uri = savedInstanceState.getParcelable<Uri>(STATE_PREVIEW)
+            if (uri != null) showPreview(uri, savedInstanceState.getInt(STATE_PREVIEW_INDEX))
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_PRINTER, current?.id)
+        outState.putCharSequence(STATE_STATUS, status.text)
+        outState.putParcelable(STATE_PREVIEW, previewUri)
+        outState.putInt(STATE_PREVIEW_INDEX, previewIndex)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -172,6 +193,36 @@ class MainActivity : Activity() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
         findViewById<CheckBox>(R.id.rotate180).setOnCheckedChangeListener { _, checked -> edit { it.rotate180 = checked } }
+
+        val dpis = findViewById<Spinner>(R.id.printer_dpi)
+        dpis.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item,
+            LabelSize.RESOLUTIONS.map { getString(R.string.dpi_item, it) },
+        )
+        dpis.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val dpi = LabelSize.RESOLUTIONS[position]
+                if (current?.dpi != dpi) edit { it.dpi = dpi }
+                refreshPreview()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        val tracking = findViewById<Spinner>(R.id.tracking)
+        tracking.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item,
+            TRACKING.map { (_, label) -> getString(label) },
+        )
+        tracking.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val t = TRACKING[position].first
+                if (current?.tracking != t) edit { it.tracking = t }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        findViewById<EditText>(R.id.offset_x).afterChange { text -> parseMm(text)?.let { mm -> edit { it.offsetXmm = mm } } }
+        findViewById<EditText>(R.id.offset_y).afterChange { text -> parseMm(text)?.let { mm -> edit { it.offsetYmm = mm } } }
     }
 
     /** Re-reads the saved printers and selects [selectId] (or the default, or the first). */
@@ -220,6 +271,10 @@ class MainActivity : Activity() {
         findViewById<SeekBar>(R.id.darkness).progress = p.darkness
         findViewById<TextView>(R.id.darkness_label).text = getString(R.string.darkness, p.darkness)
         findViewById<CheckBox>(R.id.rotate180).isChecked = p.rotate180
+        findViewById<Spinner>(R.id.printer_dpi).setSelection(LabelSize.RESOLUTIONS.indexOf(p.dpi).coerceAtLeast(0))
+        findViewById<Spinner>(R.id.tracking).setSelection(TRACKING.indexOfFirst { it.first == p.tracking })
+        findViewById<EditText>(R.id.offset_x).setText(formatMm(p.offsetXmm))
+        findViewById<EditText>(R.id.offset_y).setText(formatMm(p.offsetYmm))
         binding = false
 
         val isDefault = p.id == store.defaultId
@@ -341,8 +396,9 @@ class MainActivity : Activity() {
     }
 
     /** Renders [uri] for the selected printer and shows it, ready to print. */
-    private fun showPreview(uri: Uri) {
+    private fun showPreview(uri: Uri, index: Int = 0) {
         previewUri = uri
+        pendingPreviewIndex = index
         previewName = displayName(uri)
         previewKey = null
         previewLabels = emptyList()
@@ -360,18 +416,19 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.preview_panel).visibility = View.GONE
     }
 
-    private fun renderKey(size: LabelSize) = "${size.id}/${settings.trimMargins}/${settings.autoRotate}"
+    private fun renderKey(size: LabelSize, dpi: Int) = "${size.id}/$dpi/${settings.trimMargins}/${settings.autoRotate}"
 
     /** Re-renders the preview if the label size or fitting options changed. */
     private fun refreshPreview() {
         val uri = previewUri ?: return
         updatePreviewTitle()
         val size = current?.labelSize ?: LabelSize.DEFAULT
-        val key = renderKey(size)
+        val dpi = current?.dpi ?: LabelSize.DPI
+        val key = renderKey(size, dpi)
         if (key == previewKey) return
         previewKey = key
         val generation = ++renderGeneration
-        val options = settings.renderOptions()
+        val options = settings.renderOptions(dpi)
 
         findViewById<View>(R.id.preview_progress).visibility = View.VISIBLE
         findViewById<Button>(R.id.preview_print).isEnabled = false
@@ -387,7 +444,8 @@ class MainActivity : Activity() {
                         isEnabled = true
                         text = resources.getQuantityString(R.plurals.print_n, labels.size, labels.size)
                     }
-                    showPreviewLabel(0)
+                    showPreviewLabel(pendingPreviewIndex)
+                    pendingPreviewIndex = 0
                 }.onFailure { e ->
                     hidePreview()
                     status.text = getString(R.string.cant_open, previewName, e.message ?: e.toString())
@@ -406,7 +464,7 @@ class MainActivity : Activity() {
 
         val size = current?.labelSize ?: LabelSize.DEFAULT
         findViewById<TextView>(R.id.preview_info).text =
-            getString(R.string.preview_info, previewIndex + 1, labels.size, size.label)
+            getString(R.string.preview_info, previewIndex + 1, labels.size, size.label, current?.dpi ?: LabelSize.DPI)
         val many = labels.size > 1
         findViewById<Button>(R.id.preview_prev).apply {
             visibility = if (many) View.VISIBLE else View.INVISIBLE
@@ -427,7 +485,7 @@ class MainActivity : Activity() {
     private fun printPreview() {
         val p = current ?: return
         val labels = previewLabels
-        if (labels.isEmpty() || previewKey != renderKey(p.labelSize)) return
+        if (labels.isEmpty() || previewKey != renderKey(p.labelSize, p.dpi)) return
         runInBackground("Printing $previewName on ${p.name}…", onSuccess = { hidePreview() }) {
             send(labels, p)
             "Sent ${labels.size} label(s) to ${p.name}."
@@ -440,19 +498,24 @@ class MainActivity : Activity() {
         val p = current ?: return
         runInBackground("Contacting ${p.address}…") {
             val reply = p.client().hostIdentification()
-            if (reply.isEmpty()) {
-                "Connected, but the printer didn't answer ~HI. It may still print."
+            val id = PrinterClient.parseHostId(reply)
+            if (id == null) {
+                getString(R.string.check_no_reply)
             } else {
-                // A printer saved from a network search gets its model as its name.
-                val model = reply.substringBefore(',').trim()
-                if (model.isNotEmpty() && p.name == getString(R.string.printer_at, p.host)) {
+                // A printer saved from a network search gets its model as its
+                // name, and every printer gets the resolution it reports.
+                val rename = p.name == getString(R.string.printer_at, p.host)
+                val newDpi = id.dpi?.takeIf { it != p.dpi && it in LabelSize.RESOLUTIONS }
+                if (rename || newDpi != null) {
                     runOnUiThread {
-                        p.name = model
+                        if (rename) p.name = id.model
+                        if (newDpi != null) p.dpi = newDpi
                         store.save(p)
                         loadPrinters(selectId = p.id)
                     }
                 }
-                "Connected. Printer says: $reply"
+                if (newDpi != null) getString(R.string.check_reply_dpi, reply, newDpi)
+                else getString(R.string.check_reply, reply)
             }
         }
     }
@@ -467,7 +530,7 @@ class MainActivity : Activity() {
     }
 
     private fun send(labels: List<MonoBitmap>, p: PrinterProfile) {
-        p.client().send(ZplEncoder.encodeJob(labels, p.zplOptions()))
+        p.client().send(ZplEncoder.encodeJob(p.aligned(labels), p.zplOptions()))
     }
 
     private fun runInBackground(start: String, onSuccess: () -> Unit = {}, task: () -> String) {
@@ -495,8 +558,8 @@ class MainActivity : Activity() {
 
     /** A label with a border, text, a gray ramp and an arrow showing which way is up. */
     private fun testLabel(size: LabelSize, p: PrinterProfile): MonoBitmap {
-        val w = size.widthDots
-        val h = size.heightDots
+        val w = size.widthDots(p.dpi)
+        val h = size.heightDots(p.dpi)
         val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(Color.WHITE)
         val canvas = Canvas(bitmap)
@@ -515,7 +578,7 @@ class MainActivity : Activity() {
         paint.textSize = text * 0.6f
         val lines = listOf(
             "ZPL Label Print test",
-            size.label + " at 203 dpi",
+            "${size.label} at ${p.dpi} dpi",
             "${p.name} (${p.host})",
             DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date()),
         )
@@ -536,7 +599,7 @@ class MainActivity : Activity() {
 
         val label = LabelRenderer.render(
             LabelRenderer.ImageSource(bitmap), size,
-            LabelRenderer.Options(trimMargins = false, autoRotate = false),
+            LabelRenderer.Options(trimMargins = false, autoRotate = false, dpi = p.dpi),
         )
         bitmap.recycle()
         return label
@@ -565,8 +628,24 @@ class MainActivity : Activity() {
         override fun afterTextChanged(s: Editable?) = onChange(s.toString())
     })
 
+    /** "0.5", "-1" or "" (zero); null for something unfinished like "-". Limited to ±10 mm. */
+    private fun parseMm(text: String): Float? =
+        if (text.isBlank()) 0f else text.replace(',', '.').toFloatOrNull()?.coerceIn(-10f, 10f)
+
+    private fun formatMm(mm: Float): String =
+        if (mm == 0f) "" else mm.toString().removeSuffix(".0")
+
     companion object {
         private const val REQUEST_PICK = 1
+        private const val STATE_PRINTER = "printer"
+        private const val STATE_STATUS = "status"
+        private const val STATE_PREVIEW = "preview"
+        private const val STATE_PREVIEW_INDEX = "previewIndex"
+        private val TRACKING = listOf(
+            MediaTracking.MARK to R.string.tracking_mark,
+            MediaTracking.WEB to R.string.tracking_web,
+            MediaTracking.CONTINUOUS to R.string.tracking_continuous,
+        )
         private const val BONJOUR = "Bonjour"
     }
 }

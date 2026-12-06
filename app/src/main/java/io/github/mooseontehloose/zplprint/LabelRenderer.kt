@@ -19,10 +19,15 @@ import java.io.IOException
 import kotlin.math.max
 import kotlin.math.min
 
-/** Turns PDF pages and images into 203 dpi label bitmaps. */
+/** Turns PDF pages and images into label bitmaps at the printer's resolution. */
 object LabelRenderer {
 
-    data class Options(val trimMargins: Boolean = true, val autoRotate: Boolean = true)
+    data class Options(
+        val trimMargins: Boolean = true,
+        val autoRotate: Boolean = true,
+        /** The printer's resolution in dots per inch. */
+        val dpi: Int = LabelSize.DPI,
+    )
 
     /** Something drawable, measured in its own units (PDF points or image pixels). */
     interface Source {
@@ -92,8 +97,8 @@ object LabelRenderer {
      * shape of its content.
      */
     fun render(source: Source, size: LabelSize, options: Options, landscape: Boolean = false): MonoBitmap {
-        val w = size.widthDots
-        val h = size.heightDots
+        val w = size.widthDots(options.dpi)
+        val h = size.heightDots(options.dpi)
         val box = if (options.trimMargins) contentBox(source) else RectF(0f, 0f, source.width.toFloat(), source.height.toFloat())
 
         val upright = min(w / box.width(), h / box.height())

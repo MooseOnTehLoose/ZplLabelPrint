@@ -3,19 +3,32 @@ package io.github.mooseontehloose.zplprint
 import android.print.PrintAttributes
 import kotlin.math.roundToInt
 
-/** Label stock the printer can take: 4 inches wide at most, 203 dpi. */
+/** Label stock the printer can take: 4 inches wide at most. */
 data class LabelSize(val id: String, val label: String, val widthMils: Int, val heightMils: Int) {
-    val widthDots: Int get() = dots(widthMils)
-    val heightDots: Int get() = dots(heightMils)
+    fun widthDots(dpi: Int = DPI): Int = dots(widthMils, dpi)
+    fun heightDots(dpi: Int = DPI): Int = dots(heightMils, dpi)
 
     fun toMediaSize() = PrintAttributes.MediaSize(id, label, widthMils, heightMils)
 
     override fun toString() = label
 
     companion object {
+        /** The usual resolution, and the one assumed until the printer says otherwise. */
         const val DPI = 203
 
-        fun dots(mils: Int): Int = (mils * DPI / 1000.0).roundToInt()
+        /** ZPL printer resolutions: 8, 12 and 24 dots per mm. */
+        val RESOLUTIONS = listOf(203, 300, 600)
+
+        fun dots(mils: Int, dpi: Int = DPI): Int = (mils * dpi / 1000.0).roundToInt()
+
+        /** The resolution for a ~HI dots-per-mm figure (8, 12 or 24), or null. */
+        fun dpiForDotsPerMm(dpmm: Int): Int? = when (dpmm) {
+            6 -> 152
+            8 -> 203
+            12 -> 300
+            24 -> 600
+            else -> null
+        }
 
         val ALL = listOf(
             LabelSize("label_4x6", "4 × 6 in (shipping)", 4000, 6000),
