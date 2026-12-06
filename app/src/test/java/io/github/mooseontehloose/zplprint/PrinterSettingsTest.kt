@@ -117,6 +117,13 @@ class PrinterSettingsTest {
     }
 
     @Test
+    fun labelsFromAnotherAppKeepTheirExactSize() {
+        val size = PrintLabelsIntent.exact(2250, 1250)
+        assertEquals("2.25 × 1.25 in", size.label)
+        assertEquals(457 to 254, size.widthDots() to size.heightDots())
+    }
+
+    @Test
     fun customLabelSizes() {
         val size = LabelSize.custom(3500, 1250)
         assertEquals("3.5 × 1.25 in (custom)", size.label)

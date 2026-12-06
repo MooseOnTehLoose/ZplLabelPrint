@@ -20,6 +20,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Labels laid out by another app, such as Label Maker: see PrintLabelsIntent -->
+            <intent-filter>
+                <action android:name="io.github.mooseontehloose.zplprint.action.PRINT_LABELS" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
             <!-- "Share" a PDF or image to print it -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

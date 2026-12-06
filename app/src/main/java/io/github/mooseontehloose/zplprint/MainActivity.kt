@@ -50,6 +50,8 @@ class MainActivity : Activity() {
 
     // The file being previewed, and its labels as they will print.
     private var previewUri: Uri? = null
+    /** Set when another app sent labels already laid out at this size (see [PrintLabelsIntent]). */
+    private var previewExactSize: LabelSize? = null
     private var previewName = ""
     private val previewLabels = mutableListOf<MonoBitmap>()
     /** How many labels the file makes; [previewLabels] fills up as they're rendered. */
@@ -109,7 +111,9 @@ class MainActivity : Activity() {
             @Suppress("DEPRECATION") // the typed getParcelable() needs API 33
             val uri = savedInstanceState.getParcelable<Uri>(STATE_PREVIEW)
             if (uri != null) {
-                showPreview(uri, savedInstanceState.getInt(STATE_PREVIEW_INDEX))
+                val exactW = savedInstanceState.getInt(STATE_EXACT_W)
+                val exact = if (exactW > 0) PrintLabelsIntent.exact(exactW, savedInstanceState.getInt(STATE_EXACT_H)) else null
+                showPreview(uri, savedInstanceState.getInt(STATE_PREVIEW_INDEX), exact)
                 setCopies(savedInstanceState.getInt(STATE_COPIES, 1))
             }
         }
@@ -122,6 +126,8 @@ class MainActivity : Activity() {
         outState.putParcelable(STATE_PREVIEW, previewUri)
         outState.putInt(STATE_PREVIEW_INDEX, previewIndex)
         outState.putInt(STATE_COPIES, previewCopies)
+        outState.putInt(STATE_EXACT_W, previewExactSize?.widthMils ?: 0)
+        outState.putInt(STATE_EXACT_H, previewExactSize?.heightMils ?: 0)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -143,6 +149,12 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION") // the typed getParcelableExtra() needs API 33
     private fun handleIntent(intent: Intent?) {
+        if (intent?.action == PrintLabelsIntent.ACTION) {
+            val uri = PrintLabelsIntent.uri(intent)
+            val size = PrintLabelsIntent.size(intent)
+            if (uri != null) showPreview(uri, exactSize = size)
+            return
+        }
         val uri: Uri? = when (intent?.action) {
             Intent.ACTION_SEND -> intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
             Intent.ACTION_VIEW -> intent.data
@@ -473,8 +485,9 @@ class MainActivity : Activity() {
     }
 
     /** Renders [uri] for the selected printer and shows it, ready to print. */
-    private fun showPreview(uri: Uri, index: Int = 0) {
+    private fun showPreview(uri: Uri, index: Int = 0, exactSize: LabelSize? = null) {
         previewUri = uri
+        previewExactSize = exactSize
         pendingPreviewIndex = index
         previewName = displayName(uri)
         previewKey = null
@@ -489,6 +502,7 @@ class MainActivity : Activity() {
     private fun hidePreview() {
         renderGeneration++
         previewUri = null
+        previewExactSize = null
         previewLabels.clear()
         previewTotal = 0
         previewKey = null
@@ -497,19 +511,25 @@ class MainActivity : Activity() {
     }
 
     private fun renderKey(size: LabelSize, dpi: Int) =
-        "${size.id}:${size.widthMils}x${size.heightMils}/$dpi/${settings.trimMargins}/${settings.autoRotate}"
+        if (previewExactSize != null) "exact:${size.widthMils}x${size.heightMils}/$dpi"
+        else "${size.id}:${size.widthMils}x${size.heightMils}/$dpi/${settings.trimMargins}/${settings.autoRotate}"
+
+    /** The size to render the preview at: the sending app's, or the printer's labels. */
+    private fun previewSize(): LabelSize = previewExactSize ?: current?.labelSize ?: LabelSize.DEFAULT
 
     /** Re-renders the preview if the label size or fitting options changed. */
     private fun refreshPreview() {
         val uri = previewUri ?: return
         updatePreviewTitle()
-        val size = current?.labelSize ?: LabelSize.DEFAULT
+        val size = previewSize()
         val dpi = current?.dpi ?: LabelSize.DPI
         val key = renderKey(size, dpi)
         if (key == previewKey) return
         previewKey = key
         val generation = ++renderGeneration
-        val options = settings.renderOptions(dpi)
+        // Labels laid out by another app are printed as they are.
+        val options = if (previewExactSize != null) LabelRenderer.Options(trimMargins = false, autoRotate = false, dpi = dpi)
+        else settings.renderOptions(dpi)
 
         // Start again, keeping the label being looked at.
         if (previewLabels.isNotEmpty()) pendingPreviewIndex = previewIndex
@@ -568,7 +588,7 @@ class MainActivity : Activity() {
         }
         previewIndex = newIndex
 
-        val size = current?.labelSize ?: LabelSize.DEFAULT
+        val size = previewSize()
         findViewById<TextView>(R.id.preview_info).text = if (previewDone) {
             getString(R.string.preview_info, previewIndex + 1, previewTotal, size.label, current?.dpi ?: LabelSize.DPI)
         } else {
@@ -589,11 +609,20 @@ class MainActivity : Activity() {
         if (previewUri == null) return
         val to = current?.let { it.name.ifBlank { it.address } } ?: getString(R.string.find_title_none)
         findViewById<TextView>(R.id.preview_title).text = getString(R.string.preview_title, previewName, to)
+        // Labels laid out at a set size: say so if the printer has other labels loaded.
+        val exact = previewExactSize
+        val loaded = current?.labelSize
+        val mismatch = exact != null && loaded != null &&
+            (exact.widthMils != loaded.widthMils || exact.heightMils != loaded.heightMils)
+        findViewById<TextView>(R.id.preview_note).apply {
+            visibility = if (mismatch) View.VISIBLE else View.GONE
+            if (mismatch) text = getString(R.string.preview_size_mismatch, exact!!.label, loaded!!.label)
+        }
     }
 
     private fun printPreview() {
         val p = current ?: return
-        if (!previewDone || previewKey != renderKey(p.labelSize, p.dpi)) return
+        if (!previewDone || previewKey != renderKey(previewSize(), p.dpi)) return
         // Each copy is a full set, in order (collated), as the Print dialog does.
         val labels = List(previewCopies) { previewLabels.toList() }.flatten()
         runInBackground(getString(R.string.printing_file, previewName, p.name), onSuccess = { hidePreview() }) {
@@ -774,6 +803,8 @@ class MainActivity : Activity() {
         private const val STATE_PREVIEW = "preview"
         private const val STATE_PREVIEW_INDEX = "previewIndex"
         private const val STATE_COPIES = "copies"
+        private const val STATE_EXACT_W = "exactWidth"
+        private const val STATE_EXACT_H = "exactHeight"
         private const val MAX_COPIES = 99
         private val TRACKING = listOf(
             MediaTracking.MARK to R.string.tracking_mark,

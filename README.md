@@ -30,6 +30,11 @@ printer's port 9100.
   standard ZPL gaps, or a continuous roll), and an alignment nudge in mm
   for printers that print slightly off-center.
 
+- **Labels from other apps**: [Label Maker](https://github.com/MooseOnTehLoose/LabelMaker)
+  (or any app) can send a PDF of labels it has laid out at an exact size;
+  they're printed as they are, not trimmed or turned. See
+  `PrintLabelsIntent.kt` for how to send them.
+
 Requires Android 11 or later. The phone must be on the same network as the
 printer.
 

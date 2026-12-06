@@ -16,6 +16,7 @@
     <string name="print">Print</string>
     <string name="preview_title">%1$s → %2$s</string>
     <string name="preview_info" tools:ignore="PluralsCandidate">Label %1$d of %2$d · %3$s · %4$d dpi</string>
+    <string name="preview_size_mismatch">These labels were made for %1$s labels, but this printer is set up for %2$s. Load %1$s labels before printing.</string>
     <string name="preview_rendering">Preparing the preview…</string>
     <string name="preview_info_partial" tools:ignore="PluralsCandidate">Label %1$d of %2$d · preparing %3$d of %2$d…</string>
     <string name="copies">Copies of each label</string>
