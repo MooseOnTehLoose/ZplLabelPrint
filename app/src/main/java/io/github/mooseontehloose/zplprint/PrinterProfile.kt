@@ -25,10 +25,28 @@ data class PrinterProfile(
     var offsetXmm: Float = 0f,
     /** Alignment: millimetres to move the print down (negative: up), as the label reads. */
     var offsetYmm: Float = 0f,
+    /** The custom label size, used when [labelSizeId] is [LabelSize.CUSTOM_ID]. */
+    var customWidthMils: Int = 4000,
+    var customHeightMils: Int = 6000,
+    /**
+     * What the printer calls itself (its Bonjour name, web page title or
+     * model), to recognise it if it turns up at a new address.
+     */
+    var deviceName: String = "",
 ) {
     var labelSize: LabelSize
-        get() = LabelSize.byId(labelSizeId)
-        set(v) { labelSizeId = v.id }
+        get() = if (labelSizeId == LabelSize.CUSTOM_ID) LabelSize.custom(customWidthMils, customHeightMils)
+        else LabelSize.byId(labelSizeId)
+        set(v) {
+            labelSizeId = v.id
+            if (v.id == LabelSize.CUSTOM_ID) {
+                customWidthMils = v.widthMils
+                customHeightMils = v.heightMils
+            }
+        }
+
+    /** The name to match against printers found on the network. */
+    val matchName: String get() = deviceName.ifBlank { name }
 
     val isConfigured: Boolean get() = host.isNotBlank()
     val address: String get() = "$host:$port"
@@ -57,8 +75,8 @@ data class PrinterProfile(
  * The saved printers, in the order they were added, and which one is the
  * default. Each field is its own preference key ("p.<id>.host" and so on).
  */
-class PrinterStore(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("printers", Context.MODE_PRIVATE)
+class PrinterStore(context: Context, prefsName: String = "printers") {
+    private val prefs = context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
 
     private var order: List<String>
         get() = prefs.getString("order", "")!!.split(',').filter { it.isNotEmpty() }
@@ -87,6 +105,9 @@ class PrinterStore(context: Context) {
                 .getOrDefault(MediaTracking.MARK),
             offsetXmm = prefs.getFloat("p.$id.offsetX", 0f),
             offsetYmm = prefs.getFloat("p.$id.offsetY", 0f),
+            customWidthMils = prefs.getInt("p.$id.customW", 4000),
+            customHeightMils = prefs.getInt("p.$id.customH", 6000),
+            deviceName = prefs.getString("p.$id.device", "")!!,
         )
     }
 
@@ -103,6 +124,9 @@ class PrinterStore(context: Context) {
             .putString("p.${p.id}.tracking", p.tracking.name)
             .putFloat("p.${p.id}.offsetX", p.offsetXmm)
             .putFloat("p.${p.id}.offsetY", p.offsetYmm)
+            .putInt("p.${p.id}.customW", p.customWidthMils)
+            .putInt("p.${p.id}.customH", p.customHeightMils)
+            .putString("p.${p.id}.device", p.deviceName)
             .apply()
         if (p.id !in order) order = order + p.id
         if (prefs.getString("default", null) == null) defaultId = p.id
@@ -110,7 +134,7 @@ class PrinterStore(context: Context) {
 
     fun delete(id: String) {
         val e = prefs.edit()
-        for (k in listOf("name", "host", "port", "size", "darkness", "rotate180", "dpi", "tracking", "offsetX", "offsetY")) e.remove("p.$id.$k")
+        for (k in listOf("name", "host", "port", "size", "darkness", "rotate180", "dpi", "tracking", "offsetX", "offsetY", "customW", "customH", "device")) e.remove("p.$id.$k")
         e.apply()
         order = order - id
         if (prefs.getString("default", null) == id) defaultId = order.firstOrNull()
@@ -126,8 +150,21 @@ class PrinterStore(context: Context) {
     fun findByAddress(host: String, port: Int): PrinterProfile? =
         all().firstOrNull { it.host.equals(host.trim(), ignoreCase = true) && it.port == port }
 
-    fun create(name: String, host: String, port: Int = 9100): PrinterProfile =
-        PrinterProfile(UUID.randomUUID().toString(), name, host, port).also { save(it) }
+    fun create(name: String, host: String, port: Int = 9100, deviceName: String = ""): PrinterProfile =
+        PrinterProfile(UUID.randomUUID().toString(), name, host, port, deviceName = deviceName).also { save(it) }
+
+    /**
+     * The saved printer that seems to have moved to [host]: one whose name
+     * matches [foundName] but whose old address isn't among [stillAnswering].
+     * Null unless exactly one printer matches, so two printers of the same
+     * model are never mixed up.
+     */
+    fun movedTo(host: String, port: Int, foundName: String?, stillAnswering: Set<String>): PrinterProfile? {
+        if (foundName.isNullOrBlank() || findByAddress(host, port) != null) return null
+        return all().filter {
+            it.matchName.equals(foundName, ignoreCase = true) && it.address !in stillAnswering
+        }.singleOrNull()
+    }
 
     /** Turns the single printer of version 1.0 into a saved printer. */
     fun migrateFrom(old: android.content.SharedPreferences, name: String) {

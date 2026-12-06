@@ -8,6 +8,10 @@ WHTP203e-like reply. The emulator reaches this PC at 10.0.2.2.
 
 DOTS_PER_MM is what ~HI reports: 8 (203 dpi, the default), 12 (300 dpi)
 or 24 (600 dpi).
+
+~HS gets the real WHTP203e's status reply. To make the printer report a
+problem, write any of these words to OUTDIR/status.txt (read on each query):
+paper_out, paused, head_open, too_hot.
 """
 import os
 import socket
@@ -20,6 +24,22 @@ DPMM = int(sys.argv[3]) if len(sys.argv) > 3 else 8
 HI_REPLY = f"\x02WHTP203e-FAKE,V1.0,{DPMM},8192KB\x03".encode("ascii")
 
 os.makedirs(OUTDIR, exist_ok=True)
+STATUS_FILE = os.path.join(OUTDIR, "status.txt")
+
+
+def hs_reply():
+    """The WHTP203e's ~HS reply, with flags set from status.txt."""
+    try:
+        words = open(STATUS_FILE).read().split()
+    except OSError:
+        words = []
+    a = "150,0,0,1215,000,0,0,0,000,0,0,0".split(",")
+    b = "000,0,0,0,0,2,0,0,00000000,1,000".split(",")
+    if "paper_out" in words: a[1] = "1"
+    if "paused" in words: a[2] = "1"
+    if "too_hot" in words: a[11] = "1"
+    if "head_open" in words: b[2] = "1"
+    return (f"\x02{','.join(a)}\x03\r\n\x02{','.join(b)}\x03\r\n\x028888,0\x03\r\n").encode("ascii")
 lock = threading.Lock()
 counter = [0]
 
@@ -37,6 +57,9 @@ def handle(conn, addr):
             if not answered and b"~HI" in data:
                 conn.sendall(HI_REPLY)
                 answered = True
+            if not answered and b"~HS" in data:
+                conn.sendall(hs_reply())
+                answered = True
     except socket.timeout:
         pass
     finally:
@@ -44,8 +67,8 @@ def handle(conn, addr):
     if not data:
         print(f"{addr[0]}: connected and closed (reachability probe)", flush=True)
         return
-    if data.strip() == b"~HI":
-        print(f"{addr[0]}: ~HI query answered", flush=True)
+    if data.strip() in (b"~HI", b"~HS"):
+        print(f"{addr[0]}: {data.strip().decode()} query answered", flush=True)
         return
     with lock:
         counter[0] += 1

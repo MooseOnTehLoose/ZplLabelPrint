@@ -53,7 +53,10 @@ class LabelPrintService : PrintService() {
         }
         val attrs = info.attributes
         val media = attrs.mediaSize
-        val size = media?.let { m -> LabelSize.ALL.firstOrNull { it.id == m.id } } ?: printer.labelSize
+        // A built-in size, the printer's custom size, or whatever size the app chose.
+        val size = media?.let { m ->
+            LabelSize.ALL.firstOrNull { it.id == m.id } ?: LabelSize(m.id, m.id, m.widthMils, m.heightMils)
+        } ?: printer.labelSize
         val landscape = media != null && !media.isPortrait
         val copies = info.copies.coerceAtLeast(1)
         val data: ParcelFileDescriptor? = job.document.data
@@ -72,7 +75,11 @@ class LabelPrintService : PrintService() {
                 val pages = printer.aligned(LabelRenderer.renderPdf(tmp, size, settings.renderOptions(printer.dpi), landscape))
                 val labels = List(copies) { pages }.flatten()
                 val zpl = ZplEncoder.encodeJob(labels, printer.zplOptions())
-                if (id !in cancelled) printer.client().send(zpl)
+                if (id !in cancelled) {
+                    val client = printer.client()
+                    client.checkReady()
+                    client.send(zpl)
+                }
                 null
             } catch (e: Exception) {
                 Log.e(TAG, "Print job failed", e)
@@ -152,7 +159,16 @@ class LabelPrintService : PrintService() {
 
             val caps = PrinterCapabilitiesInfo.Builder(printerId).apply {
                 val default = p.labelSize
-                LabelSize.ALL.forEach { addMediaSize(it.toMediaSize(), it == default) }
+                val sizes = if (default.id == LabelSize.CUSTOM_ID) LabelSize.ALL + default else LabelSize.ALL
+                sizes.forEach { s ->
+                    // A custom size gets an id with its dimensions, so a changed size is a new one to Android.
+                    val media = if (s.id == LabelSize.CUSTOM_ID) {
+                        PrintAttributes.MediaSize("custom_${s.widthMils}x${s.heightMils}", s.label, s.widthMils, s.heightMils)
+                    } else {
+                        s.toMediaSize()
+                    }
+                    addMediaSize(media, s == default)
+                }
                 addResolution(PrintAttributes.Resolution("${p.dpi}dpi", "${p.dpi} dpi", p.dpi, p.dpi), true)
                 setColorModes(PrintAttributes.COLOR_MODE_MONOCHROME, PrintAttributes.COLOR_MODE_MONOCHROME)
                 setMinMargins(PrintAttributes.Margins.NO_MARGINS)

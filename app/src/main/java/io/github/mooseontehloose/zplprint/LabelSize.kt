@@ -44,6 +44,21 @@ data class LabelSize(val id: String, val label: String, val widthMils: Int, val 
 
         val DEFAULT = ALL[0]
 
+        /** The id of a printer's own custom size; see [custom]. */
+        const val CUSTOM_ID = "custom"
+
+        /** Custom sizes are limited to what a 4-inch label printer can take. */
+        val CUSTOM_WIDTH_MILS = 500..4500
+        val CUSTOM_HEIGHT_MILS = 250..22000
+
+        /** A custom label size, e.g. "3.5 × 1.25 in". */
+        fun custom(widthMils: Int, heightMils: Int): LabelSize =
+            LabelSize(CUSTOM_ID, "${inches(widthMils)} × ${inches(heightMils)} in (custom)", widthMils, heightMils)
+
+        /** 3500 -> "3.5", 4000 -> "4". */
+        fun inches(mils: Int): String =
+            java.math.BigDecimal(mils).movePointLeft(3).stripTrailingZeros().toPlainString()
+
         fun byId(id: String?): LabelSize = ALL.firstOrNull { it.id == id } ?: DEFAULT
     }
 }

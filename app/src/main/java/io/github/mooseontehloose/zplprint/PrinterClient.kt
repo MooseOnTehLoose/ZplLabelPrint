@@ -9,6 +9,23 @@ import java.net.SocketTimeoutException
 /** Raw TCP ("socket://host:9100") connection to the label printer. */
 class PrinterClient(private val host: String, private val port: Int = 9100) {
 
+    /** Thrown when nothing answers at the printer's address. */
+    class UnreachableException(message: String, cause: Throwable) : IOException(message, cause)
+
+    /** Thrown when the printer answers but says it can't print right now. */
+    class NotReadyException(val problems: List<String>) :
+        IOException("The printer can't print right now: ${joinWithAnd(problems)}.")
+
+    /**
+     * Throws [NotReadyException] if the printer reports a problem that stops
+     * printing (head open, out of labels, paused...). A printer that doesn't
+     * answer ~HS is assumed ready.
+     */
+    fun checkReady() {
+        val problems = hostStatus()?.problems().orEmpty()
+        if (problems.isNotEmpty()) throw NotReadyException(problems)
+    }
+
     /** Sends a complete job. Throws IOException if the printer can't be reached. */
     fun send(data: ByteArray) {
         connect().use { socket ->
@@ -39,6 +56,18 @@ class PrinterClient(private val host: String, private val port: Int = 9100) {
         }
     }
 
+    /**
+     * Asks for the printer's status (~HS). A ZPL printer answers with three
+     * <STX>...<ETX> strings; null if it doesn't answer (some printers don't).
+     */
+    fun hostStatus(timeoutMs: Int = 2000): HostStatus? {
+        connect().use { socket ->
+            socket.getOutputStream().apply { write("~HS\r\n".toByteArray(Charsets.US_ASCII)); flush() }
+            val reply = drain(socket, timeoutMs, stopAt = ETX, stopAfter = 3)
+            return parseHostStatus(reply.toString(Charsets.US_ASCII))
+        }
+    }
+
     private fun connect(): Socket {
         if (host.isBlank()) throw IOException("No printer address is set")
         val socket = Socket()
@@ -47,13 +76,13 @@ class PrinterClient(private val host: String, private val port: Int = 9100) {
             socket.soTimeout = 10_000
         } catch (e: IOException) {
             socket.close()
-            throw IOException("Can't reach the printer at $host:$port (${e.message})", e)
+            throw UnreachableException("Can't reach the printer at $host:$port (${e.message})", e)
         }
         return socket
     }
 
     /** Reads whatever the printer sends until EOF, a timeout, or [stopAt]. */
-    private fun drain(socket: Socket, timeoutMs: Int, stopAt: Int = -1): ByteArray {
+    private fun drain(socket: Socket, timeoutMs: Int, stopAt: Int = -1, stopAfter: Int = 1): ByteArray {
         val reply = ByteArrayOutputStream()
         socket.soTimeout = timeoutMs
         val buf = ByteArray(1024)
@@ -63,7 +92,7 @@ class PrinterClient(private val host: String, private val port: Int = 9100) {
                 val n = input.read(buf)
                 if (n < 0) break
                 reply.write(buf, 0, n)
-                if (stopAt >= 0 && (0 until n).any { buf[it].toInt() == stopAt }) break
+                if (stopAt >= 0 && reply.toByteArray().count { it.toInt() == stopAt } >= stopAfter) break
             }
         } catch (_: SocketTimeoutException) {
         } catch (_: IOException) {
@@ -71,17 +100,72 @@ class PrinterClient(private val host: String, private val port: Int = 9100) {
         return reply.toByteArray()
     }
 
-    /** A ~HI reply, e.g. "WHTP203e,V1.0,8,8192KB": model, firmware, dots per mm, memory. */
+    /** A ~HI reply, e.g. "WHTP203e,V1.036,8.0,5083KB": model, firmware, dots per mm, memory. */
     data class HostId(val model: String, val firmware: String, val dotsPerMm: Int?) {
         /** The printer's resolution in dots per inch, if it reported a known one. */
         val dpi: Int? get() = dotsPerMm?.let(LabelSize::dpiForDotsPerMm)
     }
 
+    /** What a ~HS reply says is wrong, if anything. */
+    data class HostStatus(
+        val paperOut: Boolean = false,
+        val paused: Boolean = false,
+        val headOpen: Boolean = false,
+        val ribbonOut: Boolean = false,
+        val bufferFull: Boolean = false,
+        val corruptRam: Boolean = false,
+        val underTemperature: Boolean = false,
+        val overTemperature: Boolean = false,
+    ) {
+        /**
+         * The problems that stop labels printing, in words. Ribbon out is left
+         * out: direct thermal printers (like the WHTP203e) have no ribbon.
+         */
+        fun problems(): List<String> = buildList {
+            if (headOpen) add("the print head is open")
+            if (paperOut) add("it's out of labels")
+            if (paused) add("it's paused")
+            if (overTemperature) add("the print head is too hot")
+            if (underTemperature) add("the print head is too cold")
+            if (corruptRam) add("its memory reports an error")
+            if (bufferFull) add("its buffer is full")
+        }
+    }
+
     companion object {
+        /** "a", "a and b", "a, b and c". */
+        fun joinWithAnd(items: List<String>): String =
+            if (items.size <= 1) items.joinToString("") else items.dropLast(1).joinToString(", ") + " and " + items.last()
+
         fun parseHostId(reply: String): HostId? {
             val fields = reply.split(',').map { it.trim() }
             if (fields.isEmpty() || fields[0].isEmpty()) return null
-            return HostId(fields[0], fields.getOrElse(1) { "" }, fields.getOrNull(2)?.toIntOrNull())
+            // The WHTP203e says "8.0"; Zebra printers say "8".
+            val dpmm = fields.getOrNull(2)?.toDoubleOrNull()?.let { Math.round(it).toInt() }
+            return HostId(fields[0], fields.getOrElse(1) { "" }, dpmm)
+        }
+
+        /**
+         * Parses a ~HS reply. The fields used, by position:
+         * string 1 "aaa,b,c,dddd,eee,f,g,h,iii,j,k,l": b paper out, c paused,
+         * f buffer full, j corrupt RAM, k under temperature, l over temperature;
+         * string 2 "mmm,n,o,p,...": o head open, p ribbon out.
+         */
+        fun parseHostStatus(reply: String): HostStatus? {
+            val strings = Regex("\u0002([^\u0003]*)\u0003").findAll(reply).map { m -> m.groupValues[1].split(',').map { it.trim() } }.toList()
+            if (strings.size < 2 || strings[0].size < 12 || strings[1].size < 4) return null
+            val (a, b) = strings
+            fun flag(list: List<String>, i: Int) = list.getOrNull(i) == "1"
+            return HostStatus(
+                paperOut = flag(a, 1),
+                paused = flag(a, 2),
+                bufferFull = flag(a, 5),
+                corruptRam = flag(a, 9),
+                underTemperature = flag(a, 10),
+                overTemperature = flag(a, 11),
+                headOpen = flag(b, 2),
+                ribbonOut = flag(b, 3),
+            )
         }
 
         private const val CONNECT_TIMEOUT_MS = 5000

@@ -52,19 +52,47 @@ object LabelRenderer {
         }
     }
 
-    /** Every page of a PDF file, one label each. */
-    fun renderPdf(file: File, size: LabelSize, options: Options, landscape: Boolean = false): List<MonoBitmap> =
+    /** Hears about each label as soon as it's rendered: its index, and how many there will be. */
+    fun interface Progress {
+        fun onLabel(index: Int, count: Int, label: MonoBitmap)
+    }
+
+    /** Thrown when rendering is stopped early (see [renderPdf]'s isCancelled). */
+    class CancelledException : IOException("Rendering was cancelled")
+
+    /**
+     * Every page of a PDF file, one label each. [progress] hears about each
+     * label as it's done; [isCancelled] is checked before each page.
+     */
+    fun renderPdf(
+        file: File,
+        size: LabelSize,
+        options: Options,
+        landscape: Boolean = false,
+        progress: Progress? = null,
+        isCancelled: () -> Boolean = { false },
+    ): List<MonoBitmap> =
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
             PdfRenderer(fd).use { pdf ->
                 if (pdf.pageCount == 0) throw IOException("The document has no pages")
                 (0 until pdf.pageCount).map { i ->
+                    if (isCancelled()) throw CancelledException()
                     pdf.openPage(i).use { page -> render(PdfPageSource(page), size, options, landscape) }
+                        .also { progress?.onLabel(i, pdf.pageCount, it) }
                 }
             }
         }
 
     /** A PDF or image from a content:// or file:// URI. */
-    fun renderUri(resolver: ContentResolver, uri: Uri, cacheDir: File, size: LabelSize, options: Options): List<MonoBitmap> {
+    fun renderUri(
+        resolver: ContentResolver,
+        uri: Uri,
+        cacheDir: File,
+        size: LabelSize,
+        options: Options,
+        progress: Progress? = null,
+        isCancelled: () -> Boolean = { false },
+    ): List<MonoBitmap> {
         val type = resolver.getType(uri) ?: ""
         if (type == "application/pdf" || uri.path.orEmpty().endsWith(".pdf", ignoreCase = true)) {
             val tmp = File.createTempFile("doc", ".pdf", cacheDir)
@@ -72,7 +100,7 @@ object LabelRenderer {
                 (resolver.openInputStream(uri) ?: throw IOException("Can't open $uri")).use { input ->
                     tmp.outputStream().use { input.copyTo(it) }
                 }
-                return renderPdf(tmp, size, options)
+                return renderPdf(tmp, size, options, progress = progress, isCancelled = isCancelled)
             } finally {
                 tmp.delete()
             }
@@ -85,7 +113,7 @@ object LabelRenderer {
             resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
                 ?: throw IOException("Can't read this file as a PDF or an image", e)
         }
-        return listOf(render(ImageSource(image), size, options))
+        return listOf(render(ImageSource(image), size, options).also { progress?.onLabel(0, 1, it) })
     }
 
     /**

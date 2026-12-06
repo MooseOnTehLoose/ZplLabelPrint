@@ -10,13 +10,20 @@ printer's port 9100.
   dialog. This is a standard Android print service.
 - **Share a PDF or image** to *ZPL Label Print* (or pick one in the app) and
   it shows a **preview of the exact labels** that will print, dithered to
-  1-bit at 203 dpi, one label per PDF page, before you press Print.
+  1-bit at the printer's resolution, one label per PDF page, before you
+  press Print. Long PDFs show the first label while the rest render. Choose
+  how many copies of each label to print.
 - **Saved printers**: find printers on the network or add one by address.
   Each keeps its own label size, darkness and orientation; one is the
   default, which the app opens with.
 - White margins are trimmed and landscape pages turned, so a shipping label
   on a letter-size PDF fills the 4x6 label. Both can be turned off.
-- Label sizes from 4x6 down to 2x1 in, with adjustable darkness.
+- Label sizes from 4x6 down to 2x1 in, or a custom size, with adjustable
+  darkness.
+- **Printer problems are reported**: before each job the app asks the
+  printer for its status (`~HS`), so a printer that's out of labels, paused
+  or has its head open gives a clear message instead of a job that
+  silently doesn't print.
 - 203, 300 and 600 dpi printers: **Check printer** reads the resolution
   from the printer and sets it.
 - Per printer: how it finds each label (gaps or marks as LPrint sends them,
@@ -49,7 +56,8 @@ You need a JDK (17 or later) and the Android SDK (platform 36).
 
     echo "sdk.dir=$HOME/Android/Sdk" > local.properties
     ./gradlew assembleDebug        # APK in app/build/outputs/apk/debug/
-    ./gradlew testDebugUnitTest    # ZPL encoder tests
+    ./gradlew testDebugUnitTest    # unit tests: ZPL encoder, parsing, discovery
+    ./gradlew connectedDebugAndroidTest  # on a device or emulator: PDF rendering, saved printers
 
 Release builds (`./gradlew assembleRelease`) are signed with the key
 described in `~/Android/keys/zplprint-release.properties` (or the file given
@@ -65,7 +73,7 @@ How it works
 | `zpl/ZplEncoder.kt` | A port of `lprint-zpl.c`: job and label commands, `^GFA` with ZPL ASCII compression |
 | `zpl/Dither.kt` | Grayscale to 1-bit, with near-white/black clamping and a 16x16 ordered dither |
 | `LabelRenderer.kt` | Renders PDF pages (`PdfRenderer`) and images to label size: trim, rotate, fit |
-| `PrinterClient.kt` | Raw TCP to port 9100, and the `~HI` identification query |
+| `PrinterClient.kt` | Raw TCP to port 9100, and the `~HI` identification and `~HS` status queries |
 | `PrinterProfile.kt` | Saved printers and the default |
 | `PrinterFinder.kt` | Finds printers: Bonjour (`_pdl-datastream._tcp`) and a port-9100 sweep of the subnet |
 | `LabelPrintService.kt` | The Android print service |
@@ -97,6 +105,14 @@ Finding printers
   an office printer print a stray page. To name what it finds, it reads the
   title of the device's web page on port 80 (the WHTP203e's page is
   "WHTP203e Print Server", so it's saved as "WHTP203e").
+
+**If the printer's address changes**: most routers hand out addresses that
+can change, for example after a power cut. When a saved printer can't be
+reached, run **Find printers…** again: a printer found at a new address
+under the same name is shown as "saved as … at (old address)", and tapping
+it offers to update the saved printer. To stop the address changing at all,
+reserve it for the printer in the router's DHCP settings (often called a
+"DHCP reservation" or "static lease").
 
 
 License
