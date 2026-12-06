@@ -101,4 +101,15 @@
         <item quantity="one">Print</item>
         <item quantity="other">Print %1$d labels</item>
     </plurals>
+    <!-- Updates -->
+    <string name="update_check">Check for updates</string>
+    <string name="update_automatic">Check for updates daily</string>
+    <string name="update_checking">Checking GitHub for updates…</string>
+    <string name="update_none">You have the newest version (%1$s).</string>
+    <string name="update_failed">Couldn\'t check for updates: %1$s</string>
+    <string name="update_title">Version %1$s is available</string>
+    <string name="update_message">You have %1$s.</string>
+    <string name="update_download">Download</string>
+    <string name="update_later">Not now</string>
+    <string name="update_skip">Skip this version</string>
 </resources>

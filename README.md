@@ -37,6 +37,11 @@ printer's port 9100.
   the saved printers' names, resolutions and loaded label sizes (never
   their addresses), so labels are laid out for the right printer: see
   `PrintersProvider.kt`.
+- **Updates**: once a day the app asks GitHub whether there's a newer
+  release and offers to download it (or skip that version). Nothing about
+  you or your phone is sent. Turn it off, or check now, from the menu.
+  On a pre-release you're offered newer pre-releases; on a stable release,
+  only stable ones.
 
 Requires Android 11 or later. The phone must be on the same network as the
 printer.

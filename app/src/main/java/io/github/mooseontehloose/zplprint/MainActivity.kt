@@ -10,6 +10,8 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.view.Menu
+import android.view.MenuItem
 import android.provider.OpenableColumns
 import android.text.Editable
 import android.text.TextWatcher
@@ -67,10 +69,23 @@ class MainActivity : Activity() {
     private var previewKey: String? = null
     private var renderGeneration = 0
 
+    private lateinit var updates: UpdateCheck
+
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        updates.addTo(menu)
+        return true
+    }
+
+    override fun onOptionsItemSelected(item: MenuItem): Boolean =
+        updates.onItem(item) || super.onOptionsItemSelected(item)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         settings = Settings(this)
+        updates = UpdateCheck(this, "MooseOnTehLoose/ZplLabelPrint")
+        // Opened from the launcher, not to print something: see if there's a newer release.
+        if (savedInstanceState == null && intent?.action == Intent.ACTION_MAIN) updates.checkIfDue()
         status = findViewById(R.id.status)
 
         // Keep content clear of the status and navigation bars (edge-to-edge).
