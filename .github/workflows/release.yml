@@ -54,7 +54,7 @@ jobs:
           fi
 
       - name: Test
-        run: ./gradlew testDebugUnitTest lintDebug
+        run: .github/gradle-retry.sh testDebugUnitTest lintDebug
 
       - name: Build the signed APK
         env:
@@ -65,7 +65,7 @@ jobs:
         run: |
           export ZPLPRINT_STORE_FILE="$RUNNER_TEMP/release.jks"
           (umask 077 && printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$ZPLPRINT_STORE_FILE")
-          ./gradlew assembleRelease
+          .github/gradle-retry.sh assembleRelease
           rm -f "$ZPLPRINT_STORE_FILE"
 
       - name: Check the signature
