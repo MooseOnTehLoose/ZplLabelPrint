@@ -128,6 +128,18 @@ data class PrinterProfile(
          */
         const val TSPL_SPEED_IPS = 2
 
+        /**
+         * "192.168.1.20", "192.168.1.20:9100" or "printer.local" as host and
+         * port (9100 unless given), or null if it isn't an address.
+         */
+        fun parseAddress(text: String): Pair<String, Int>? {
+            val t = text.trim().removePrefix("socket://").removeSuffix("/")
+            val m = Regex("^([A-Za-z0-9.-]+)(?::(\\d{1,5}))?$").find(t) ?: return null
+            val port = m.groupValues[2].ifEmpty { "9100" }.toInt()
+            if (port !in 1..65535 || m.groupValues[1].trim('.', '-').isEmpty()) return null
+            return m.groupValues[1] to port
+        }
+
         /** ZPL darkness 0-30 as LPrint's 0-100 %: the smallest percentage that LPrint sends as the same ~SD. */
         fun darknessPercent(zplDarkness: Int): Int = (zplDarkness.coerceIn(0, 30) * 100 + 29) / 30
     }
