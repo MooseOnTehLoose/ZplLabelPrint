@@ -788,7 +788,7 @@ class MainActivity : Activity() {
         paint.typeface = Typeface.DEFAULT
         paint.textSize = text * 0.6f
         val lines = listOf(
-            "ZPL Label Print test",
+            "Label Printer test",
             "${size.label} at ${p.dpi} dpi",
             "${p.name} (${p.host})",
             DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date()),
