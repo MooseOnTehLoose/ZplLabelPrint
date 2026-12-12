@@ -33,6 +33,8 @@ class PrinterStoreTest {
         p.dpi = 300
         p.offsetXmm = 0.5f
         p.labelSize = LabelSize.custom(3000, 1500)
+        p.becomeTspl()
+        p.speedIps = 3
         store.save(p)
         assertEquals(p, PrinterStore(context, PREFS).get(p.id))
     }

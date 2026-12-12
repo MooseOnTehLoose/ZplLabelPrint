@@ -29,7 +29,6 @@ import android.widget.Spinner
 import android.widget.TextView
 import io.github.mooseontehloose.zplprint.zpl.MediaTracking
 import io.github.mooseontehloose.zplprint.zpl.MonoBitmap
-import io.github.mooseontehloose.zplprint.zpl.ZplEncoder
 import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.Executors
@@ -268,6 +267,35 @@ class MainActivity : Activity() {
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
 
+        val language = findViewById<Spinner>(R.id.printer_language)
+        language.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item,
+            LANGUAGES.map { (_, label) -> getString(label) },
+        )
+        language.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val l = LANGUAGES[position].first
+                if (current?.language != l) {
+                    edit { if (l == PrintLanguage.TSPL) it.becomeTspl() else it.becomeZpl() }
+                    current?.let { showLanguageSettings(it) }
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        val speed = findViewById<Spinner>(R.id.speed)
+        speed.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item,
+            SPEEDS.map { if (it == 0) getString(R.string.speed_default) else getString(R.string.speed_ips, it) },
+        )
+        speed.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val ips = SPEEDS[position]
+                if (current?.speedIps != ips) edit { it.speedIps = ips }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
         val tracking = findViewById<Spinner>(R.id.tracking)
         tracking.adapter = ArrayAdapter(
             this, android.R.layout.simple_spinner_dropdown_item,
@@ -334,7 +362,8 @@ class MainActivity : Activity() {
         findViewById<EditText>(R.id.custom_height).setText(LabelSize.inches(p.customHeightMils))
         findViewById<SeekBar>(R.id.darkness).progress = p.darkness
         findViewById<TextView>(R.id.darkness_label).text = getString(R.string.darkness, p.darkness)
-        findViewById<CheckBox>(R.id.rotate180).isChecked = p.rotate180
+        findViewById<Spinner>(R.id.printer_language).setSelection(LANGUAGES.indexOfFirst { it.first == p.language })
+        showLanguageSettings(p)
         findViewById<Spinner>(R.id.printer_dpi).setSelection(LabelSize.RESOLUTIONS.indexOf(p.dpi).coerceAtLeast(0))
         findViewById<Spinner>(R.id.tracking).setSelection(TRACKING.indexOfFirst { it.first == p.tracking })
         findViewById<EditText>(R.id.offset_x).setText(formatMm(p.offsetXmm))
@@ -345,6 +374,18 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.default_note).visibility = if (isDefault) View.VISIBLE else View.GONE
         findViewById<View>(R.id.make_default).visibility = if (isDefault) View.GONE else View.VISIBLE
         refreshPreview()
+    }
+
+    /** Shows the settings that change with the printer's language: orientation and speed. */
+    private fun showLanguageSettings(p: PrinterProfile) {
+        val wasBinding = binding
+        binding = true
+        findViewById<CheckBox>(R.id.rotate180).apply {
+            text = getString(if (p.language == PrintLanguage.TSPL) R.string.rotate180_tspl else R.string.rotate180)
+            isChecked = p.rotate180
+        }
+        findViewById<Spinner>(R.id.speed).setSelection(SPEEDS.indexOf(p.speedIps).coerceAtLeast(0))
+        binding = wasBinding
     }
 
     /** Changes the selected printer and saves it. */
@@ -655,6 +696,19 @@ class MainActivity : Activity() {
         val p = current ?: return
         runInBackground("Contacting ${p.address}…") {
             val reply = p.client().hostIdentification()
+            if (PrinterClient.isTsplReply(reply)) {
+                // TSPL printers don't report their model or resolution.
+                val switch = p.language != PrintLanguage.TSPL
+                if (switch) {
+                    runOnUiThread {
+                        p.becomeTspl()
+                        store.save(p)
+                        loadPrinters(selectId = p.id)
+                    }
+                }
+                return@runInBackground if (switch) getString(R.string.check_tspl_switched, PrinterProfile.TSPL_SPEED_IPS, p.dpi)
+                else getString(R.string.check_tspl, p.dpi)
+            }
             val id = PrinterClient.parseHostId(reply)
             if (id == null) {
                 getString(R.string.check_no_reply)
@@ -664,11 +718,13 @@ class MainActivity : Activity() {
                 val rename = p.name == getString(R.string.printer_at, p.host)
                 val newDpi = id.dpi?.takeIf { it != p.dpi && it in LabelSize.RESOLUTIONS }
                 val learnName = p.deviceName.isBlank()
-                if (rename || newDpi != null || learnName) {
+                val toZpl = p.language != PrintLanguage.ZPL
+                if (rename || newDpi != null || learnName || toZpl) {
                     runOnUiThread {
                         if (rename) p.name = id.model
                         if (newDpi != null) p.dpi = newDpi
                         if (learnName) p.deviceName = id.model
+                        if (toZpl) p.becomeZpl()
                         store.save(p)
                         loadPrinters(selectId = p.id)
                     }
@@ -694,9 +750,10 @@ class MainActivity : Activity() {
      */
     private fun send(labels: List<MonoBitmap>, p: PrinterProfile): String {
         val client = p.client()
-        client.checkReady()
-        client.send(ZplEncoder.encodeJob(p.aligned(labels), p.zplOptions()))
-        val after = runCatching { client.hostStatus()?.problems() }.getOrNull().orEmpty()
+        if (p.reportsStatus) client.checkReady()
+        client.send(p.encode(p.aligned(labels)))
+        val after = if (!p.reportsStatus) emptyList()
+        else runCatching { client.hostStatus()?.problems() }.getOrNull().orEmpty()
         val n = labels.size
         return if (after.isEmpty()) resources.getQuantityString(R.plurals.sent_labels, n, n, p.name)
         else resources.getQuantityString(R.plurals.sent_but, n, n, p.name, PrinterClient.joinWithAnd(after))
@@ -825,6 +882,12 @@ class MainActivity : Activity() {
         private const val STATE_EXACT_W = "exactWidth"
         private const val STATE_EXACT_H = "exactHeight"
         private const val MAX_COPIES = 99
+        private val LANGUAGES = listOf(
+            PrintLanguage.ZPL to R.string.language_zpl,
+            PrintLanguage.TSPL to R.string.language_tspl,
+        )
+        /** 0 is the printer's own speed. */
+        private val SPEEDS = listOf(0) + PrinterProfile.SPEEDS.toList()
         private val TRACKING = listOf(
             MediaTracking.MARK to R.string.tracking_mark,
             MediaTracking.WEB to R.string.tracking_web,

@@ -13,7 +13,6 @@ import android.printservice.PrintJob
 import android.printservice.PrintService
 import android.printservice.PrinterDiscoverySession
 import android.util.Log
-import io.github.mooseontehloose.zplprint.zpl.ZplEncoder
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -74,11 +73,11 @@ class LabelPrintService : PrintService() {
                 }
                 val pages = printer.aligned(LabelRenderer.renderPdf(tmp, size, settings.renderOptions(printer.dpi), landscape))
                 val labels = List(copies) { pages }.flatten()
-                val zpl = ZplEncoder.encodeJob(labels, printer.zplOptions())
+                val bytes = printer.encode(labels)
                 if (id !in cancelled) {
                     val client = printer.client()
-                    client.checkReady()
-                    client.send(zpl)
+                    if (printer.reportsStatus) client.checkReady()
+                    client.send(bytes)
                 }
                 null
             } catch (e: Exception) {

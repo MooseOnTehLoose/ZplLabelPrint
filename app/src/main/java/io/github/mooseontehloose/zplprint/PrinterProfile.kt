@@ -1,11 +1,22 @@
 package io.github.mooseontehloose.zplprint
 
 import android.content.Context
+import io.github.mooseontehloose.zplprint.tspl.TsplEncoder
+import io.github.mooseontehloose.zplprint.tspl.TsplOptions
 import io.github.mooseontehloose.zplprint.zpl.MediaTracking
 import io.github.mooseontehloose.zplprint.zpl.MonoBitmap
+import io.github.mooseontehloose.zplprint.zpl.ZplEncoder
 import io.github.mooseontehloose.zplprint.zpl.ZplOptions
 import java.util.UUID
 import kotlin.math.roundToInt
+
+/** The command language a printer understands. */
+enum class PrintLanguage {
+    /** Zebra ZPL, e.g. the Westinghouse WHTP203e. */
+    ZPL,
+    /** TSC TSPL, e.g. the Phomemo D530 Pro. */
+    TSPL,
+}
 
 /** A saved printer: where it is, and the label stock and settings it uses. */
 data class PrinterProfile(
@@ -14,9 +25,9 @@ data class PrinterProfile(
     var host: String,
     var port: Int = 9100,
     var labelSizeId: String = LabelSize.DEFAULT.id,
-    /** ZPL darkness 0-30. */
+    /** Darkness 0-30, as ZPL's ~SD; a TSPL printer gets the same share of its DENSITY 0-15. */
     var darkness: Int = 15,
-    /** Print upside down (^POI), as LPrint does. */
+    /** Print upside down: LPrint does for ZPL (^POI), but not for TSPL. */
     var rotate180: Boolean = true,
     /** Dots per inch: 203 unless the printer reports otherwise (see [LabelSize.RESOLUTIONS]). */
     var dpi: Int = LabelSize.DPI,
@@ -33,6 +44,9 @@ data class PrinterProfile(
      * model), to recognise it if it turns up at a new address.
      */
     var deviceName: String = "",
+    var language: PrintLanguage = PrintLanguage.ZPL,
+    /** Print speed in inches per second; 0 leaves it to the printer, as LPrint does. */
+    var speedIps: Int = 0,
 ) {
     var labelSize: LabelSize
         get() = if (labelSizeId == LabelSize.CUSTOM_ID) LabelSize.custom(customWidthMils, customHeightMils)
@@ -52,7 +66,40 @@ data class PrinterProfile(
     val address: String get() = "$host:$port"
 
     fun client() = PrinterClient(host, port)
-    fun zplOptions() = ZplOptions(darkness = darkness, rotate180 = rotate180, tracking = tracking)
+    fun zplOptions() = ZplOptions(darkness = darkness, rotate180 = rotate180, tracking = tracking, speedIps = speedIps)
+
+    fun tsplOptions() = TsplOptions(
+        dpi = dpi,
+        darknessPercent = darknessPercent(darkness),
+        rotate180 = rotate180,
+        tracking = tracking,
+        speedIps = speedIps,
+    )
+
+    /** The print job for [labels] (already [aligned]) in this printer's language. */
+    fun encode(labels: List<MonoBitmap>): ByteArray = when (language) {
+        PrintLanguage.ZPL -> ZplEncoder.encodeJob(labels, zplOptions())
+        PrintLanguage.TSPL -> TsplEncoder.encodeJob(labels, tsplOptions())
+    }
+
+    /**
+     * Whether to ask for the printer's status (~HS) around each job. That's
+     * ZPL; a TSPL printer only answers "Cmd error".
+     */
+    val reportsStatus: Boolean get() = language == PrintLanguage.ZPL
+
+    /** Makes this a TSPL printer with LPrint's TSPL settings: printed the right way up, and slower. */
+    fun becomeTspl() {
+        language = PrintLanguage.TSPL
+        rotate180 = false
+        if (speedIps == 0) speedIps = TSPL_SPEED_IPS
+    }
+
+    /** Makes this a ZPL printer, printed upside down as LPrint does. */
+    fun becomeZpl() {
+        language = PrintLanguage.ZPL
+        rotate180 = true
+    }
 
     /** Millimetres to dots at this printer's resolution. */
     fun mmToDots(mm: Float): Int = (mm * dpi / 25.4f).roundToInt()
@@ -69,6 +116,21 @@ data class PrinterProfile(
     }
 
     override fun toString() = name
+
+    companion object {
+        /** Speeds LPrint offers, in inches per second (print-speed-supported 1-12 in). */
+        val SPEEDS = 1..12
+
+        /**
+         * The speed a printer gets when it turns out to speak TSPL: at its own
+         * speed the Phomemo D530 Pro leaves white flecks in grays, and 2 in/s
+         * clears them without the heavy blacks of more darkness.
+         */
+        const val TSPL_SPEED_IPS = 2
+
+        /** ZPL darkness 0-30 as LPrint's 0-100 %: the smallest percentage that LPrint sends as the same ~SD. */
+        fun darknessPercent(zplDarkness: Int): Int = (zplDarkness.coerceIn(0, 30) * 100 + 29) / 30
+    }
 }
 
 /**
@@ -108,6 +170,9 @@ class PrinterStore(context: Context, prefsName: String = "printers") {
             customWidthMils = prefs.getInt("p.$id.customW", 4000),
             customHeightMils = prefs.getInt("p.$id.customH", 6000),
             deviceName = prefs.getString("p.$id.device", "")!!,
+            language = runCatching { PrintLanguage.valueOf(prefs.getString("p.$id.language", null)!!) }
+                .getOrDefault(PrintLanguage.ZPL),
+            speedIps = prefs.getInt("p.$id.speed", 0),
         )
     }
 
@@ -127,6 +192,8 @@ class PrinterStore(context: Context, prefsName: String = "printers") {
             .putInt("p.${p.id}.customW", p.customWidthMils)
             .putInt("p.${p.id}.customH", p.customHeightMils)
             .putString("p.${p.id}.device", p.deviceName)
+            .putString("p.${p.id}.language", p.language.name)
+            .putInt("p.${p.id}.speed", if (p.speedIps in PrinterProfile.SPEEDS) p.speedIps else 0)
             .apply()
         if (p.id !in order) order = order + p.id
         if (prefs.getString("default", null) == null) defaultId = p.id
@@ -134,7 +201,7 @@ class PrinterStore(context: Context, prefsName: String = "printers") {
 
     fun delete(id: String) {
         val e = prefs.edit()
-        for (k in listOf("name", "host", "port", "size", "darkness", "rotate180", "dpi", "tracking", "offsetX", "offsetY", "customW", "customH", "device")) e.remove("p.$id.$k")
+        for (k in listOf("name", "host", "port", "size", "darkness", "rotate180", "dpi", "tracking", "offsetX", "offsetY", "customW", "customH", "device", "language", "speed")) e.remove("p.$id.$k")
         e.apply()
         order = order - id
         if (prefs.getString("default", null) == id) defaultId = order.firstOrNull()

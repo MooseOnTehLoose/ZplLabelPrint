@@ -137,4 +137,51 @@ class PrinterSettingsTest {
         assertEquals(LabelSize.ALL[1], p.labelSize)
         assertEquals(3500, p.customWidthMils) // kept for next time
     }
+
+    @Test
+    fun tsplPrintersAnswerCmdError() {
+        // What the Phomemo D530 Pro sends back to ~HI, sometimes after a
+        // status line left over from an earlier connection.
+        val reply = "SSSGETPRINTING:DONE\r\nCmd error:~HI"
+        assertTrue(PrinterClient.isTsplReply(reply))
+        assertNull(PrinterClient.parseHostId(reply))
+        assertTrue(PrinterClient.tsplErrorComplete("Cmd error:~HI\r\n"))
+        assertFalse(PrinterClient.tsplErrorComplete("Cmd error:~H"))
+        assertFalse(PrinterClient.isTsplReply("WHTP203e,V1.036,8.0,5083KB"))
+    }
+
+    @Test
+    fun becomingTsplUsesLPrintsTsplSettings() {
+        val p = PrinterProfile("id", "D530 Pro", "192.168.1.126")
+        assertEquals(PrintLanguage.ZPL, p.language)
+        assertTrue(p.reportsStatus)
+        p.becomeTspl()
+        assertEquals(PrintLanguage.TSPL, p.language)
+        assertFalse(p.rotate180)
+        assertEquals(PrinterProfile.TSPL_SPEED_IPS, p.speedIps)
+        assertFalse(p.reportsStatus)
+        // A speed already chosen is kept.
+        val q = PrinterProfile("id2", "Other", "h", speedIps = 4).apply { becomeTspl() }
+        assertEquals(4, q.speedIps)
+        p.becomeZpl()
+        assertEquals(PrintLanguage.ZPL, p.language)
+        assertTrue(p.rotate180)
+    }
+
+    @Test
+    fun encodesInThePrintersLanguage() {
+        val label = MonoBitmap(1200, 1800)
+        val p = PrinterProfile("id", "D530 Pro", "h", dpi = 300).apply { becomeTspl() }
+        val tspl = String(p.encode(listOf(label)), Charsets.ISO_8859_1)
+        assertTrue(tspl.startsWith("SIZE 102 mm,152 mm\nDIRECTION 0,0\nGAP 3 mm,0 mm\nDENSITY 8\nSPEED 2\nCLS\n"))
+        val zpl = String(PrinterProfile("id", "WHTP203e", "h").encode(listOf(MonoBitmap(812, 1218))), Charsets.US_ASCII)
+        assertTrue(zpl.startsWith("^MMT,Y\n~SD15\n^XA\n^POI\n"))
+    }
+
+    @Test
+    fun darknessKeepsItsShareInTspl() {
+        // ZPL darkness 0-30 as LPrint's percentage gives the same ~SD back.
+        for (sd in 0..30) assertEquals(sd, 30 * PrinterProfile.darknessPercent(sd) / 100)
+        assertEquals(50, PrinterProfile.darknessPercent(15))
+    }
 }

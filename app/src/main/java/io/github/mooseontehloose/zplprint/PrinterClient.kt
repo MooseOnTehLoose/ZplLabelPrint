@@ -46,12 +46,14 @@ class PrinterClient(private val host: String, private val port: Int = 9100) {
 
     /**
      * Asks the printer to identify itself (~HI). A ZPL printer answers
-     * <STX>MODEL,VERSION,DPMM,MEMORY,OPTIONS<ETX>.
+     * <STX>MODEL,VERSION,DPMM,MEMORY,OPTIONS<ETX>. A TSPL printer such as the
+     * Phomemo D530 Pro answers "Cmd error:~HI" (see [isTsplReply]) and prints
+     * nothing.
      */
     fun hostIdentification(): String {
         connect().use { socket ->
             socket.getOutputStream().apply { write("~HI\n".toByteArray(Charsets.US_ASCII)); flush() }
-            val reply = drain(socket, 3000, stopAt = ETX)
+            val reply = drain(socket, 3000, stopAt = ETX, stopOnTsplError = true)
             return reply.toString(Charsets.US_ASCII).trim { it.code == STX || it.code == ETX || it.isWhitespace() }
         }
     }
@@ -81,8 +83,17 @@ class PrinterClient(private val host: String, private val port: Int = 9100) {
         return socket
     }
 
-    /** Reads whatever the printer sends until EOF, a timeout, or [stopAt]. */
-    private fun drain(socket: Socket, timeoutMs: Int, stopAt: Int = -1, stopAfter: Int = 1): ByteArray {
+    /**
+     * Reads whatever the printer sends until EOF, a timeout, [stopAfter]
+     * [stopAt] bytes, or (with [stopOnTsplError]) a whole TSPL error line.
+     */
+    private fun drain(
+        socket: Socket,
+        timeoutMs: Int,
+        stopAt: Int = -1,
+        stopAfter: Int = 1,
+        stopOnTsplError: Boolean = false,
+    ): ByteArray {
         val reply = ByteArrayOutputStream()
         socket.soTimeout = timeoutMs
         val buf = ByteArray(1024)
@@ -93,6 +104,7 @@ class PrinterClient(private val host: String, private val port: Int = 9100) {
                 if (n < 0) break
                 reply.write(buf, 0, n)
                 if (stopAt >= 0 && reply.toByteArray().count { it.toInt() == stopAt } >= stopAfter) break
+                if (stopOnTsplError && tsplErrorComplete(reply.toByteArray().toString(Charsets.US_ASCII))) break
             }
         } catch (_: SocketTimeoutException) {
         } catch (_: IOException) {
@@ -137,7 +149,20 @@ class PrinterClient(private val host: String, private val port: Int = 9100) {
         fun joinWithAnd(items: List<String>): String =
             if (items.size <= 1) items.joinToString("") else items.dropLast(1).joinToString(", ") + " and " + items.last()
 
+        private const val TSPL_ERROR = "Cmd error:"
+
+        /**
+         * Whether a ~HI reply came from a TSPL printer: it doesn't know ZPL,
+         * so it answers "Cmd error:" and the line it didn't understand
+         * (sometimes after a status line such as "SSSGETPRINTING:DONE").
+         */
+        fun isTsplReply(reply: String): Boolean = TSPL_ERROR in reply && STX.toChar() !in reply
+
+        internal fun tsplErrorComplete(reply: String): Boolean =
+            reply.substringAfter(TSPL_ERROR, "").contains('\n')
+
         fun parseHostId(reply: String): HostId? {
+            if (isTsplReply(reply)) return null
             val fields = reply.split(',').map { it.trim() }
             if (fields.isEmpty() || fields[0].isEmpty()) return null
             // The WHTP203e says "8.0"; Zebra printers say "8".

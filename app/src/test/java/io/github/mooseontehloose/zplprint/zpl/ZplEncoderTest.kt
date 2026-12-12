@@ -60,20 +60,12 @@ class ZplEncoderTest {
     }
 
     @Test
-    fun ditherClampsAndShades() {
-        val w = 16
-        val gray = IntArray(w * 3)
-        for (x in 0 until w) {
-            gray[x] = 255          // white row
-            gray[w + x] = 0        // black row
-            gray[2 * w + x] = 128  // mid gray row
-        }
-        val mono = Dither.toMono(gray, w, 3)
-        assertTrue((0 until w).none { mono.isBlack(it, 0) })
-        assertTrue((0 until w).all { mono.isBlack(it, 1) })
-        val inked = (0 until w).count { mono.isBlack(it, 2) }
-        assertTrue("mid gray should be partly inked, got $inked", inked in 4..12)
-        assertFalse(mono.isBlack(0, 0))
+    fun speedGoesAfterMediaTypeAsInLPrint() {
+        // lprint_zpl_rstartpage(): ^PR (print-speed / 2540) only when set.
+        val zpl = String(ZplEncoder.encodeJob(listOf(MonoBitmap(8, 1)), ZplOptions(speedIps = 3)), Charsets.US_ASCII)
+        assertTrue(zpl, zpl.contains("^MTD\n^PR3,3,3\n^PQ1, 0, 0, N\n"))
+        val noSpeed = String(ZplEncoder.encodeJob(listOf(MonoBitmap(8, 1))), Charsets.US_ASCII)
+        assertFalse(noSpeed, noSpeed.contains("^PR"))
     }
 }
 

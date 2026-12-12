@@ -1,10 +1,11 @@
 ZPL Label Print for Android
 ===========================
 
-Prints from an Android phone straight to the Westinghouse WHTP203e (or another
-ZPL label printer) over the network. It needs no computer: the phone sends the
-same ZPL as this fork of LPrint, with each label inline in `^GFA`, to the
-printer's port 9100.
+Prints from an Android phone straight to a ZPL or TSPL label printer over the
+network, such as the Westinghouse WHTP203e (ZPL) or the Phomemo D530 Pro
+(TSPL). It needs no computer: the phone sends the same ZPL or TSPL as
+[LPrint](https://github.com/michaelrsweet/lprint) (and this fork of it, which
+sends each ZPL label inline in `^GFA`) to the printer's port 9100.
 
 - **Print from any app**: every saved printer appears in Android's Print
   dialog. This is a standard Android print service.
@@ -20,12 +21,17 @@ printer's port 9100.
   on a letter-size PDF fills the 4x6 label. Both can be turned off.
 - Label sizes from 4x6 down to 2x1 in, or a custom size, with adjustable
   darkness.
-- **Printer problems are reported**: before each job the app asks the
+- **Printer problems are reported**: before each job the app asks a ZPL
   printer for its status (`~HS`), so a printer that's out of labels, paused
   or has its head open gives a clear message instead of a job that
-  silently doesn't print.
-- 203, 300 and 600 dpi printers: **Check printer** reads the resolution
-  from the printer and sets it.
+  silently doesn't print. (TSPL printers don't answer `~HS`.)
+- **ZPL and TSPL**: **Check printer** tells them apart (a TSPL printer
+  answers ZPL's `~HI` identification query with `Cmd error`) and sets the
+  printer's language. A ZPL printer also reports its resolution, which is
+  set too; for a TSPL printer, choose it (the D530 Pro is 300 dpi).
+- 203, 300 and 600 dpi printers.
+- **Print speed** per printer. A printer that turns out to speak TSPL is set
+  to 2 in/s: at its own speed the D530 Pro leaves white flecks in grays.
 - Per printer: how it finds each label (gaps or marks as LPrint sends them,
   standard ZPL gaps, or a continuous roll), and an alignment nudge in mm
   for printers that print slightly off-center.
@@ -69,7 +75,7 @@ You need a JDK (17 or later) and the Android SDK (platform 36).
 
     echo "sdk.dir=$HOME/Android/Sdk" > local.properties
     ./gradlew assembleDebug        # APK in app/build/outputs/apk/debug/
-    ./gradlew testDebugUnitTest    # unit tests: ZPL encoder, parsing, discovery
+    ./gradlew testDebugUnitTest    # unit tests: ZPL and TSPL encoders, dither, parsing, discovery
     ./gradlew connectedDebugAndroidTest  # on a device or emulator: PDF rendering, saved printers
 
 Release builds (`./gradlew assembleRelease`) are signed with the key
@@ -102,7 +108,8 @@ How it works
 | File | What it does |
 |------|--------------|
 | `zpl/ZplEncoder.kt` | A port of `lprint-zpl.c`: job and label commands, `^GFA` with ZPL ASCII compression |
-| `zpl/Dither.kt` | Grayscale to 1-bit, with near-white/black clamping and a 16x16 ordered dither |
+| `tspl/TsplEncoder.kt` | A port of `lprint-tspl.c`: `SIZE`, `DIRECTION`, `GAP`, `DENSITY`, `SPEED`, `CLS`, an uncompressed `BITMAP`, `PRINT 1,1` |
+| `zpl/Dither.kt` | A port of LPrint's dither (`lprint-common.c`) with PAPPL's clustered-dot matrix, and LPrint's gamma for 300 and 600 dpi |
 | `LabelRenderer.kt` | Renders PDF pages (`PdfRenderer`) and images to label size: trim, rotate, fit |
 | `PrinterClient.kt` | Raw TCP to port 9100, and the `~HI` identification and `~HS` status queries |
 | `PrinterProfile.kt` | Saved printers and the default |
@@ -114,9 +121,20 @@ How it works
 `LPrintCompatibilityTest` checks the encoder against real output from this
 fork's LPrint (`src/test/resources/lprint-sample-label.zpl`). The app's
 bytes are identical, except for LPrint's `~HQES` status queries, which the
-WHTP203e ignores.
+WHTP203e ignores. `TsplEncoderTest` checks the TSPL encoder against the bytes
+`lprint-tspl.c` produces with LPrint's settings for the D530 Pro
+(`tspl_300dpi`, gap labels, darkness 50 %, which is `DENSITY 8`), and
+`DitherTest` checks the dither dot for dot against what LPrint's own
+`lprintDitherLine()` produced (`src/test/resources/dither-*`).
 
-The app sends the same setup commands as LPrint: `^MMT` (tear-off), `~SD`
+Darkness is saved as ZPL's 0-30. A TSPL printer gets the same share of its
+`DENSITY` 0-15, as LPrint converts its percentage: 15 is `~SD15` and
+`DENSITY 8`. LPrint prints ZPL upside down (`^POI`) and TSPL the right way
+up (`DIRECTION 0,0`), so changing a printer's language sets that too. Speed
+is sent where LPrint sends it: `^PRn,n,n` after `^MTD`, and `SPEED n` after
+`DENSITY`.
+
+For ZPL the app sends the same setup commands as LPrint: `^MMT` (tear-off), `~SD`
 darkness, `^POI` (printed upside down, which you can turn off), `^MTD`
 (direct thermal) and `^MNM`. Note that LPrint sends `^MNM` (black-mark
 sensing) for gap labels, and the app copies it because that is what is known
@@ -150,6 +168,6 @@ reserve it for the printer in the router's DHCP settings (often called a
 License
 -------
 
-Apache License 2.0. The ZPL encoder and dithering are ported from
+Apache License 2.0. The ZPL and TSPL encoders and dithering are ported from
 [LPrint](https://github.com/michaelrsweet/lprint) by Michael R Sweet; see
 `NOTICE`.

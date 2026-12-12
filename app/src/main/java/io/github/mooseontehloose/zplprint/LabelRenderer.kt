@@ -148,7 +148,7 @@ object LabelRenderer {
         val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(Color.WHITE)
         source.draw(bitmap, matrix)
-        val mono = Dither.toMono(luminance(bitmap), w, h)
+        val mono = Dither.toMono(luminance(bitmap), w, h, Dither.gammaFor(options.dpi))
         bitmap.recycle()
         return mono
     }

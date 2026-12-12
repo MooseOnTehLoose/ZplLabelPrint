@@ -69,6 +69,8 @@ data class ZplOptions(
     /** Direct thermal (^MTD) rather than thermal transfer (^MTT). */
     val directThermal: Boolean = true,
     val tracking: MediaTracking = MediaTracking.MARK,
+    /** Print speed in inches per second (^PR); 0 leaves it to the printer, as LPrint does by default. */
+    val speedIps: Int = 0,
 )
 
 /**
@@ -109,6 +111,7 @@ object ZplEncoder {
             },
         )
         out.ascii(if (options.directThermal) "^MTD\n" else "^MTT\n")
+        if (options.speedIps > 0) out.ascii("^PR${options.speedIps},${options.speedIps},${options.speedIps}\n")
         out.ascii("^PQ1, 0, 0, N\n")
         out.ascii("^FO0,0^GFA,$total,$total,${label.bytesPerRow},")
 
