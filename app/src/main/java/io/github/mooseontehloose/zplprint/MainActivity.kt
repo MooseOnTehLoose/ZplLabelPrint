@@ -27,6 +27,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
+import android.widget.Toast
 import io.github.mooseontehloose.zplprint.zpl.MediaTracking
 import io.github.mooseontehloose.zplprint.zpl.MonoBitmap
 import java.text.DateFormat
@@ -67,6 +68,8 @@ class MainActivity : Activity() {
     /** What [previewLabels] were rendered for; a different key means they're stale. */
     private var previewKey: String? = null
     private var renderGeneration = 0
+    /** The preview came from another app, which the user goes back to once it's printed or cancelled. */
+    private var fromOtherApp = false
 
     private lateinit var updates: UpdateCheck
 
@@ -122,6 +125,7 @@ class MainActivity : Activity() {
             // printer and preview, rather than handling the launch intent again.
             loadPrinters(selectId = savedInstanceState.getString(STATE_PRINTER) ?: store.defaultId)
             status.text = savedInstanceState.getCharSequence(STATE_STATUS)
+            fromOtherApp = savedInstanceState.getBoolean(STATE_FROM_OTHER_APP)
             @Suppress("DEPRECATION") // the typed getParcelable() needs API 33
             val uri = savedInstanceState.getParcelable<Uri>(STATE_PREVIEW)
             if (uri != null) {
@@ -142,6 +146,7 @@ class MainActivity : Activity() {
         outState.putInt(STATE_COPIES, previewCopies)
         outState.putInt(STATE_EXACT_W, previewExactSize?.widthMils ?: 0)
         outState.putInt(STATE_EXACT_H, previewExactSize?.heightMils ?: 0)
+        outState.putBoolean(STATE_FROM_OTHER_APP, fromOtherApp)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -158,7 +163,10 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_PICK && resultCode == RESULT_OK) data?.data?.let { showPreview(it) }
+        if (requestCode == REQUEST_PICK && resultCode == RESULT_OK) data?.data?.let {
+            fromOtherApp = false
+            showPreview(it)
+        }
     }
 
     @Suppress("DEPRECATION") // the typed getParcelableExtra() needs API 33
@@ -170,7 +178,7 @@ class MainActivity : Activity() {
             intent.getStringExtra(PrintLabelsIntent.EXTRA_PRINTER_ID)
                 ?.takeIf { id -> store.get(id) != null && id != current?.id }
                 ?.let { loadPrinters(selectId = it) }
-            if (uri != null) showPreview(uri, exactSize = size)
+            if (uri != null) previewFor(uri, size)
             return
         }
         val uri: Uri? = when (intent?.action) {
@@ -178,7 +186,24 @@ class MainActivity : Activity() {
             Intent.ACTION_VIEW -> intent.data
             else -> null
         }
-        if (uri != null) showPreview(uri)
+        if (uri != null) previewFor(uri, null)
+    }
+
+    /**
+     * Labels sent by another app: previewed, and until they're printed, going
+     * back (or Cancel) tells it nothing was printed.
+     */
+    private fun previewFor(uri: Uri, size: LabelSize?) {
+        fromOtherApp = true
+        setResult(RESULT_CANCELED, Intent().putExtra(PrintLabelsIntent.EXTRA_PRINTED, 0))
+        showPreview(uri, exactSize = size)
+    }
+
+    /** Back to the app that sent the labels, saying how many were printed. */
+    private fun returnToSender(printed: Int) {
+        setResult(if (printed > 0) RESULT_OK else RESULT_CANCELED, Intent().putExtra(PrintLabelsIntent.EXTRA_PRINTED, printed))
+        fromOtherApp = false
+        finish()
     }
 
     // ---- Saved printers ----
@@ -520,7 +545,10 @@ class MainActivity : Activity() {
     private fun bindPreview() {
         button(R.id.preview_prev) { showPreviewLabel(previewIndex - 1) }
         button(R.id.preview_next) { showPreviewLabel(previewIndex + 1) }
-        button(R.id.preview_cancel) { hidePreview() }
+        button(R.id.preview_cancel) {
+            hidePreview()
+            if (fromOtherApp) returnToSender(0)
+        }
         button(R.id.preview_print) { printPreview() }
         button(R.id.copies_minus) { setCopies(previewCopies - 1) }
         button(R.id.copies_plus) { setCopies(previewCopies + 1) }
@@ -685,7 +713,14 @@ class MainActivity : Activity() {
         if (!previewDone || previewKey != renderKey(previewSize(), p.dpi)) return
         // Each copy is a full set, in order (collated), as the Print dialog does.
         val labels = List(previewCopies) { previewLabels.toList() }.flatten()
-        runInBackground(getString(R.string.printing_file, previewName, p.name), onSuccess = { hidePreview() }) {
+        runInBackground(getString(R.string.printing_file, previewName, p.name), onSuccess = {
+            hidePreview()
+            if (fromOtherApp) {
+                // What was sent (or that the printer ran out partway), shown over the other app.
+                Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
+                returnToSender(labels.size)
+            }
+        }) {
             send(labels, p)
         }
     }
@@ -881,6 +916,7 @@ class MainActivity : Activity() {
         private const val STATE_COPIES = "copies"
         private const val STATE_EXACT_W = "exactWidth"
         private const val STATE_EXACT_H = "exactHeight"
+        private const val STATE_FROM_OTHER_APP = "fromOtherApp"
         private const val MAX_COPIES = 99
         private val LANGUAGES = listOf(
             PrintLanguage.ZPL to R.string.language_zpl,

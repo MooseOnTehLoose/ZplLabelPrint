@@ -38,8 +38,10 @@ sends each ZPL label inline in `^GFA`) to the printer's port 9100.
 
 - **Labels from other apps**: [Label Maker](https://github.com/MooseOnTehLoose/LabelMaker)
   (or any app) can send a PDF of labels it has laid out at an exact size;
-  they're printed as they are, not trimmed or turned. See
-  `PrintLabelsIntent.kt` for how to send them. Other apps can also read
+  they're printed as they are, not trimmed or turned. Once they're
+  printed, or the preview is cancelled, you're back in that app, which is
+  told how many were printed. Labels shared or opened from another app go
+  back to it the same way. See `PrintLabelsIntent.kt` for how to send them. Other apps can also read
   the saved printers' names, resolutions and loaded label sizes (never
   their addresses), so labels are laid out for the right printer: see
   `PrintersProvider.kt`.
