@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="app_name">ZPL Label Print</string>
+    <string name="app_name">Label Printer</string>
     <string name="printer_name">Label printer (ZPL)</string>
-    <string name="printer_not_configured">Open ZPL Label Print and add a printer</string>
-    <string name="printer_unreachable">Not reachable at %1$s. Is the phone on the same network? If the printer\'s address changed, open ZPL Label Print and tap Find printers.</string>
+    <string name="printer_not_configured">Open Label Printer and add a printer</string>
+    <string name="printer_unreachable">Not reachable at %1$s. Is the phone on the same network? If the printer\'s address changed, open Label Printer and tap Find printers.</string>
 
     <string name="intro">Prints to ZPL and TSPL label printers (such as the Westinghouse WHTP203e and the Phomemo D530 Pro) over the network. Your saved printers appear in any app\'s Print menu, or share a PDF or image to this app.</string>
 

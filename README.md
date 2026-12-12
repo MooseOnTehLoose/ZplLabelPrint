@@ -1,5 +1,5 @@
-ZPL Label Print for Android
-===========================
+Label Printer for Android
+=========================
 
 Prints from an Android phone straight to a ZPL or TSPL label printer over the
 network, such as the Westinghouse WHTP203e (ZPL) or the Phomemo D530 Pro
@@ -9,7 +9,7 @@ sends each ZPL label inline in `^GFA`) to the printer's port 9100.
 
 - **Print from any app**: every saved printer appears in Android's Print
   dialog. This is a standard Android print service.
-- **Share a PDF or image** to *ZPL Label Print* (or pick one in the app) and
+- **Share a PDF or image** to *Label Printer* (or pick one in the app) and
   it shows a **preview of the exact labels** that will print, dithered to
   1-bit at the printer's resolution, one label per PDF page, before you
   press Print. Long PDFs show the first label while the rest render. Choose
@@ -62,10 +62,10 @@ Installing
    page, or build it (see below).
 2. Copy it to the phone and open it, allowing installs from that source when
    asked. Or, with USB debugging on: `adb install app/build/outputs/apk/debug/app-debug.apk`
-3. Open **ZPL Label Print** and tap **Find printers…** (or **Add by
+3. Open **Label Printer** and tap **Find printers…** (or **Add by
    address** and enter its IP). Then tap **Check printer**: the printer
    should answer with its model and firmware.
-4. Tap **Turn on the print service** and switch on *ZPL Label Print*.
+4. Tap **Turn on the print service** and switch on *Label Printer*.
 5. Tap **Print a test label** to check that the label lines up and the
    darkness is right.
 

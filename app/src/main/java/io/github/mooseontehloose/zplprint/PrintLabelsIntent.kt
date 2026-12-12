@@ -4,7 +4,7 @@ import android.content.Intent
 import android.net.Uri
 
 /**
- * How another app (such as Label Maker) asks ZPL Label Print to print labels
+ * How another app (such as Label Maker) asks Label Printer to print labels
  * it has already laid out:
  *
  *     Intent(ACTION)
