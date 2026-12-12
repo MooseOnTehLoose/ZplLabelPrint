@@ -4,10 +4,14 @@
 Each connection is saved to OUTDIR/job-NNN.zpl. A ~HI query gets a
 WHTP203e-like reply. The emulator reaches this PC at 10.0.2.2.
 
-    python3 tools/fake_printer.py [OUTDIR] [PORT] [DOTS_PER_MM]
+    python3 tools/fake_printer.py [OUTDIR] [PORT] [DOTS_PER_MM] [TSPL_MODEL]
 
 DOTS_PER_MM is what ~HI reports: 8 (203 dpi, the default), 12 (300 dpi)
 or 24 (600 dpi).
+
+With TSPL_MODEL it plays a TSPL printer instead, as the Phomemo D530 Pro
+does: ~HI gets "Cmd error:~HI", ~HS no answer, and TSPL's model query ~!T
+gets TSPL_MODEL (such as "D530 PRO"), or "Cmd error:~!T" if it's "-".
 
 ~HS gets the real WHTP203e's status reply. To make the printer report a
 problem, write any of these words to OUTDIR/status.txt (read on each query):
@@ -21,6 +25,7 @@ import threading
 OUTDIR = sys.argv[1] if len(sys.argv) > 1 else "captured"
 PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 9100
 DPMM = int(sys.argv[3]) if len(sys.argv) > 3 else 8
+TSPL_MODEL = sys.argv[4] if len(sys.argv) > 4 else None
 HI_REPLY = f"\x02WHTP203e-FAKE,V1.0,{DPMM},8192KB\x03".encode("ascii")
 
 os.makedirs(OUTDIR, exist_ok=True)
@@ -54,6 +59,15 @@ def handle(conn, addr):
             if not chunk:
                 break
             data += chunk
+            if TSPL_MODEL is not None:
+                if not answered and b"~HI" in data:
+                    conn.sendall(b"Cmd error:~HI\r\n")
+                    answered = True
+                if not answered and b"~!T" in data:
+                    reply = "Cmd error:~!T" if TSPL_MODEL == "-" else TSPL_MODEL
+                    conn.sendall(reply.encode("ascii") + b"\r\n")
+                    answered = True
+                continue
             if not answered and b"~HI" in data:
                 conn.sendall(HI_REPLY)
                 answered = True
@@ -67,7 +81,7 @@ def handle(conn, addr):
     if not data:
         print(f"{addr[0]}: connected and closed (reachability probe)", flush=True)
         return
-    if data.strip() in (b"~HI", b"~HS"):
+    if data.strip() in (b"~HI", b"~HS", b"~!T"):
         print(f"{addr[0]}: {data.strip().decode()} query answered", flush=True)
         return
     with lock:

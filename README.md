@@ -25,10 +25,16 @@ sends each ZPL label inline in `^GFA`) to the printer's port 9100.
   printer for its status (`~HS`), so a printer that's out of labels, paused
   or has its head open gives a clear message instead of a job that
   silently doesn't print. (TSPL printers don't answer `~HS`.)
-- **ZPL and TSPL**: **Check printer** tells them apart (a TSPL printer
-  answers ZPL's `~HI` identification query with `Cmd error`) and sets the
-  printer's language. A ZPL printer also reports its resolution, which is
-  set too; for a TSPL printer, choose it (the D530 Pro is 300 dpi).
+- **Set up as it's added**: a printer added from **Find printers…** or by
+  its address is asked what it is, and its language, resolution and model
+  name are filled in. A ZPL printer answers `~HI` with its model and
+  resolution. A TSPL printer answers `~HI` with `Cmd error`, and its model
+  comes from TSPL's `~!T`; TSPL printers don't report their resolution, so
+  it's told from the model where it can be (the Phomemo D530 Pro is 300 dpi,
+  and TSC numbers its models by resolution: TE210 203 dpi, TE310 300 dpi,
+  MH640 600 dpi), and otherwise left for you to choose. Printers that say
+  they're office printers aren't asked, as they'd print the question.
+  **Check printer** asks again.
 - 203, 300 and 600 dpi printers.
 - **Print speed** per printer. A printer that turns out to speak TSPL is set
   to 2 in/s: at its own speed the D530 Pro leaves white flecks in grays.
@@ -63,8 +69,8 @@ Installing
 2. Copy it to the phone and open it, allowing installs from that source when
    asked. Or, with USB debugging on: `adb install app/build/outputs/apk/debug/app-debug.apk`
 3. Open **Label Printer** and tap **Find printers…** (or **Add by
-   address** and enter its IP). Then tap **Check printer**: the printer
-   should answer with its model and firmware.
+   address** and enter its IP). It's asked what it is and set up to match:
+   check the resolution it reports, which a TSPL printer may leave to you.
 4. Tap **Turn on the print service** and switch on *Label Printer*.
 5. Tap **Print a test label** to check that the label lines up and the
    darkness is right.

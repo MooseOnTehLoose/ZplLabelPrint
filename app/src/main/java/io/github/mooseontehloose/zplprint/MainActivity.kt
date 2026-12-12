@@ -221,11 +221,7 @@ class MainActivity : Activity() {
         }
 
         buttons += button(R.id.find_printers) { findPrinters() }
-        buttons += button(R.id.add_printer) {
-            val p = store.create(getString(R.string.new_printer), "")
-            loadPrinters(selectId = p.id)
-            findViewById<EditText>(R.id.host).requestFocus()
-        }
+        buttons += button(R.id.add_printer) { addByAddress() }
         button(R.id.make_default) {
             current?.let { store.defaultId = it.id; loadPrinters(selectId = it.id) }
         }
@@ -530,7 +526,9 @@ class MainActivity : Activity() {
         }
         val p = store.create(f.name ?: getString(R.string.printer_at, f.host), f.host, f.port, deviceName = f.name.orEmpty())
         loadPrinters(selectId = p.id)
-        status.text = getString(if (f.documentPrinter) R.string.saved_document_printer else R.string.saved_found, p.name)
+        // Not an office printer: asking it ~HI could print a page saying so.
+        if (f.documentPrinter) status.text = getString(R.string.saved_document_printer, p.name)
+        else runInBackground(getString(R.string.saved_identifying, p.name)) { identify(p) }
     }
 
     // ---- Fitting options ----
@@ -729,44 +727,85 @@ class MainActivity : Activity() {
 
     private fun checkPrinter() {
         val p = current ?: return
-        runInBackground("Contacting ${p.address}…") {
-            val reply = p.client().hostIdentification()
-            if (PrinterClient.isTsplReply(reply)) {
-                // TSPL printers don't report their model or resolution.
-                val switch = p.language != PrintLanguage.TSPL
-                if (switch) {
-                    runOnUiThread {
-                        p.becomeTspl()
-                        store.save(p)
-                        loadPrinters(selectId = p.id)
-                    }
-                }
-                return@runInBackground if (switch) getString(R.string.check_tspl_switched, PrinterProfile.TSPL_SPEED_IPS, p.dpi)
-                else getString(R.string.check_tspl, p.dpi)
+        runInBackground("Contacting ${p.address}…") { identify(p) }
+    }
+
+    /**
+     * Asks [p] what it is (on the worker thread) and sets it up to match: its
+     * language, its resolution where that can be known, and its model as its
+     * name if it has none of its own yet. Returns what was found, in words.
+     */
+    private fun identify(p: PrinterProfile): String {
+        val found = p.client().identify() ?: return getString(R.string.check_no_reply)
+        // TSPL printers don't say their model is enough to tell their resolution
+        // by: try the name it was found under too.
+        val dpi = found.dpi ?: if (found.language == PrintLanguage.TSPL) {
+            listOf(p.deviceName, p.name).firstNotNullOfOrNull { PrinterClient.tsplDpiForModel(it) }
+        } else null
+        val model = found.model?.takeIf { it.isNotBlank() }
+        val switched = p.language != found.language
+        val newDpi = dpi?.takeIf { it != p.dpi }
+        val placeholder = p.name.isBlank() || p.name == getString(R.string.new_printer) || p.name == getString(R.string.printer_at, p.host)
+        val rename = model != null && placeholder
+        val learnName = model != null && p.deviceName.isBlank()
+        if (switched || newDpi != null || rename || learnName) {
+            runOnUiThread {
+                if (switched) if (found.language == PrintLanguage.TSPL) p.becomeTspl() else p.becomeZpl()
+                if (newDpi != null) p.dpi = newDpi
+                if (rename) p.name = model!!
+                if (learnName) p.deviceName = model!!
+                store.save(p)
+                loadPrinters(selectId = p.id)
             }
-            val id = PrinterClient.parseHostId(reply)
-            if (id == null) {
-                getString(R.string.check_no_reply)
-            } else {
-                // A printer saved from a network search gets its model as its
-                // name, and every printer gets the resolution it reports.
-                val rename = p.name == getString(R.string.printer_at, p.host)
-                val newDpi = id.dpi?.takeIf { it != p.dpi && it in LabelSize.RESOLUTIONS }
-                val learnName = p.deviceName.isBlank()
-                val toZpl = p.language != PrintLanguage.ZPL
-                if (rename || newDpi != null || learnName || toZpl) {
-                    runOnUiThread {
-                        if (rename) p.name = id.model
-                        if (newDpi != null) p.dpi = newDpi
-                        if (learnName) p.deviceName = id.model
-                        if (toZpl) p.becomeZpl()
-                        store.save(p)
-                        loadPrinters(selectId = p.id)
-                    }
-                }
-                if (newDpi != null) getString(R.string.check_reply_dpi, reply, newDpi)
-                else getString(R.string.check_reply, reply)
+        }
+        val shownDpi = newDpi ?: p.dpi
+        val parts = mutableListOf<String>()
+        if (found.language == PrintLanguage.ZPL) {
+            parts += getString(R.string.check_zpl, found.reply)
+            if (dpi != null) parts += getString(if (newDpi != null) R.string.check_dpi_set else R.string.check_dpi_same, dpi)
+            if (switched) parts += getString(R.string.check_now_zpl)
+        } else {
+            parts += getString(R.string.check_tspl)
+            if (model != null) parts += getString(R.string.check_tspl_model, model)
+            parts += if (dpi != null) getString(if (newDpi != null) R.string.check_dpi_set else R.string.check_dpi_same, dpi)
+            else getString(R.string.check_tspl_dpi_unknown, shownDpi)
+            if (switched) parts += getString(R.string.check_now_tspl, PrinterProfile.TSPL_SPEED_IPS)
+        }
+        return parts.joinToString(" ")
+    }
+
+    /** Adds a printer by its address, then asks it what it is. */
+    private fun addByAddress() {
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val field = EditText(this).apply {
+            hint = getString(R.string.add_address_hint)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            isSingleLine = true
+        }
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+            addView(field)
+            addView(TextView(context).apply { setText(R.string.add_address_note) })
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.add_printer)
+            .setView(box)
+            .setPositiveButton(R.string.add_address_ok, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val (host, port) = PrinterProfile.parseAddress(field.text.toString())
+                ?: return@setOnClickListener run { field.error = getString(R.string.add_address_invalid) }
+            dialog.dismiss()
+            store.findByAddress(host, port)?.let {
+                loadPrinters(selectId = it.id)
+                status.text = getString(R.string.already_saved, it.name)
+                return@setOnClickListener
             }
+            val p = store.create(getString(R.string.printer_at, host), host, port)
+            loadPrinters(selectId = p.id)
+            runInBackground(getString(R.string.saved_identifying, p.name)) { identify(p) }
         }
     }
 
