@@ -7,3 +7,4 @@ local.properties
 *.apk
 # Personal working notes
 NEXT-STEPS.md
+__pycache__/
